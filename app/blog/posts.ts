@@ -51,6 +51,17 @@ export const posts = [
     links: [{ label: "Code", href: "https://github.com/lstrjessh/drowsiness-detection" }]
   },
   {
+    slug: "npc-mingen-internship", period: "2024", category: "Internship", title: "My internship at NPC-MinGen",
+    summary: "Building a Meeting Records Portal during my 2024 internship at NPC-MinGen.",
+    paragraphs: [
+      "During my July–September 2024 internship with the Information Systems and Technology Department at NPC-MinGen in Iligan City, I independently developed a Meeting Records Portal.",
+      "The application manages meeting sessions, participant records, and attendance in one workflow. Each session stores its schedule, venue, and purpose, with attendance records tied to that specific meeting.",
+      "Participants scan a QR code through the browser camera, then provide an electronic signature. The backend records their time-in and handles a subsequent scan as time-out. Manual attendance entry is available alongside scanning.",
+      "I built the application in PHP and JavaScript, using Bootstrap for the interface, Instascan for camera-based QR scanning, and Signature Pad for signature capture. PDF generation uses jsPDF and AutoTable to produce attendance sheets with signatures and a separate facilitator list."
+    ],
+    links: [{ label: "Source code", href: "https://github.com/lstrjessh/Attendance-Monitoring-System-with-QR-and-E-Signature-Integration" }]
+  },
+  {
     slug: "scanning-and-classifying-3d-shapes", period: "2024", category: "Embedded & ML", title: "From an infrared sensor to a 3D shape",
     summary: "A look at the scanner and classifier we presented at COIL in 2024.",
     paragraphs: [

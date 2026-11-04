@@ -6,6 +6,7 @@ const labels: Record<string, string> = {
   "01": "GEOHAZARD MAPPING", "02": "SPECTRAL ANALYSIS", "03": "SUSCEPTIBILITY / SATELLITE CHANGE",
   "04": "POINT CLOUD CLASSIFICATION", "05": "INSTRUCTION PIPELINE", "06": "EDGE INFERENCE",
   "07": "POINT CLOUD", "08": "WALL FOLLOWING", "09": "TYPHOON TRACKING",
+  "10": "MEETING RECORDS PORTAL",
 };
 
 export default function ProjectVisual({ id }: { id: string }) {
@@ -66,6 +67,21 @@ export default function ProjectVisual({ id }: { id: string }) {
           <text x="150" y="194" textAnchor="middle" opacity=".5">MAX78000 / EDGE AI</text>
         </>}
         {id === "07" && <ScannerCube />}
+        {id === "10" && <>
+          {[28, 188, 348].map(x => <rect key={x} x={x} y="42" width="104" height="112" rx="5" opacity=".3" />)}
+          <g strokeWidth="2">
+            <path d="M51 65h19v19H51Zm31 0h19v19H82ZM51 96h19v19H51Z" />
+            <path d="M82 96h7v8h12v11H82m13-25h6" />
+            <path d="M209 103q13-43 20-25t-4 28 16-14 10 9 17-11" className="attendance-signature" />
+            <path d="M213 119h54" opacity=".3" />
+            <path d="M373 62h34l17 17v52h-51Zm34 0v17h17" />
+            <path d="M383 93h30m-30 11h30m-30 11h19" opacity=".6" />
+          </g>
+          <path d="M142 98h34m-6-5 6 5-6 5m132-5h34m-6-5 6 5-6 5" opacity=".5" />
+          <text x="80" y="177" textAnchor="middle">QR CHECK-IN</text>
+          <text x="240" y="177" textAnchor="middle">SIGNATURE</text>
+          <text x="400" y="177" textAnchor="middle">PDF EXPORT</text>
+        </>}
         {id === "08" && <>
           <path d="M60 45h360v110" strokeWidth="5" opacity=".4"/>
           <path d="M90 105h270q20 0 20 20v45" strokeDasharray="4 6" opacity=".25"/>
