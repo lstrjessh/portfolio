@@ -193,6 +193,7 @@ export default function DesignModel({ src, label, filename, title, fullscreen, o
       controls.dampingFactor = 0.16;
       controls.rotateSpeed = 0.88;
       controls.zoomSpeed = 0.95;
+      controls.enableZoom = fullscreenRef.current;
       controls.enablePan = true;
       controls.listenToKeyEvents(canvas);
 
@@ -607,6 +608,7 @@ export default function DesignModel({ src, label, filename, title, fullscreen, o
         previousWidth = width; previousHeight = height;
         previousFullscreen = fullscreenRef.current;
         cachedCanvasRect = null;
+        if (controls) controls.enableZoom = fullscreenRef.current;
         if (currentGrid) currentGrid.visible = fullscreenRef.current;
         if (!fullscreenRef.current && isWireframe) applyWireframe(false);
         const previousAspect = camera.aspect;

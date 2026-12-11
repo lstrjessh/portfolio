@@ -58,14 +58,10 @@ export default function RulerMotion() {
     let viewH = window.innerHeight;
     let docH = document.documentElement.scrollHeight;
     let maxScroll = Math.max(1, docH - viewH);
-    let accentTop = Infinity;
-    let accentBottom = -Infinity;
     let tapeOffset = 0;
     let needleY = PAD_TOP;
     let lastPct = -1;
     let isScrolled = false;
-    let needleOnAccent = false;
-    let hoverOnAccent = false;
     const yielded = new Uint8Array(TICKS + 1);
 
     const tickY = new Float32Array(TICKS + 1);
@@ -83,25 +79,13 @@ export default function RulerMotion() {
       viewH = window.innerHeight;
       docH = document.documentElement.scrollHeight;
       maxScroll = Math.max(1, docH - viewH);
-      const contact = document.querySelector<HTMLElement>(".contact");
-      if (contact) {
-        const rect = contact.getBoundingClientRect();
-        accentTop = rect.top + window.scrollY;
-        accentBottom = rect.bottom + window.scrollY;
-      } else {
-        accentTop = Infinity;
-        accentBottom = -Infinity;
-      }
       const span = Math.max(1, docH - PAD_TOP - PAD_BOTTOM);
       track.style.height = `${docH}px`;
       for (let i = 0; i <= TICKS; i++) {
         const y = PAD_TOP + (i / TICKS) * span;
         tickY[i] = y;
         const el = tickRefs.current[i];
-        if (el) {
-          el.style.top = `${y.toFixed(2)}px`;
-          el.classList.toggle("is-on-accent", y >= accentTop && y <= accentBottom);
-        }
+        if (el) el.style.top = `${y.toFixed(2)}px`;
       }
     };
 
@@ -131,22 +115,6 @@ export default function RulerMotion() {
       if (scrolledNow !== isScrolled) {
         isScrolled = scrolledNow;
         root.classList.toggle("is-scrolled", isScrolled);
-      }
-
-      const needleDocY = y + needleY;
-      const onAccentNow = needleDocY >= accentTop && needleDocY <= accentBottom;
-      if (onAccentNow !== needleOnAccent) {
-        needleOnAccent = onAccentNow;
-        needle.classList.toggle("is-on-accent", needleOnAccent);
-      }
-
-      if (hovering) {
-        const hoverDocY = y + pointerY;
-        const hoverAccentNow = hoverDocY >= accentTop && hoverDocY <= accentBottom;
-        if (hoverAccentNow !== hoverOnAccent) {
-          hoverOnAccent = hoverAccentNow;
-          hoverLine.classList.toggle("is-on-accent", hoverOnAccent);
-        }
       }
 
       syncYield();
@@ -228,21 +196,11 @@ export default function RulerMotion() {
       syncScroll();
     };
 
-    const syncHoverAccent = () => {
-      const hoverDocY = window.scrollY + pointerY;
-      const next = hoverDocY >= accentTop && hoverDocY <= accentBottom;
-      if (next !== hoverOnAccent) {
-        hoverOnAccent = next;
-        hoverLine.classList.toggle("is-on-accent", hoverOnAccent);
-      }
-    };
-
     const onPointerEnter = (e: PointerEvent) => {
       hovering = true;
       pointerY = e.clientY;
       root.classList.add("is-hovering");
       hoverLine.style.transform = `translate3d(0,${pointerY.toFixed(1)}px,0)`;
-      syncHoverAccent();
       syncYield();
       wakeWave();
     };
@@ -251,7 +209,6 @@ export default function RulerMotion() {
       hovering = true;
       pointerY = e.clientY;
       hoverLine.style.transform = `translate3d(0,${pointerY.toFixed(1)}px,0)`;
-      syncHoverAccent();
       if (dragging) scrollToClientY(pointerY);
       wakeWave();
     };

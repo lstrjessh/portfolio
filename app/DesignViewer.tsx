@@ -113,12 +113,14 @@ export default function DesignViewer({
     if (!fullscreen) return;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
+    document.documentElement.dataset.modal = "open";
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") setFullscreen(false);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => {
       document.body.style.overflow = previousOverflow;
+      delete document.documentElement.dataset.modal;
       window.removeEventListener("keydown", onKeyDown);
     };
   }, [fullscreen]);
@@ -148,10 +150,10 @@ export default function DesignViewer({
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6" /></svg>
         </button>
       </>}
-      <Image className={`design-model-poster${ready ? " is-ready" : ""}`} src={current.image} width={1600} height={1280} alt={current.alt} aria-hidden={ready} priority sizes="(max-width: 800px) 92vw, (max-width: 1024px) 48vw, 28vw" />
+      <Image className={`design-model-poster${ready ? " is-ready" : ""}`} src={current.image} width={1600} height={1280} alt={current.alt} aria-hidden={ready} priority sizes="(max-width: 800px) 92vw, 52vw" />
       {active && <Model src={current.model} label={current.alt} filename={current.filename} title={title} fullscreen={fullscreen} onToggleFullscreen={toggleFullscreen} onReady={onReady} onError={onError} />}
       {!active && !failed && <span className="design-model-status" role="status">Loading 3D model…</span>}
-      {ready && <span className="design-model-hint">{fullscreen ? "Drag to rotate · Scroll to zoom · Esc to close" : "Drag to rotate · Pinch or scroll to zoom"}</span>}
+      {ready && <span className="design-model-hint">{fullscreen ? "Drag to rotate · Scroll to zoom · Esc to close" : "Drag to rotate · Fullscreen to zoom"}</span>}
     </div>
   </div>;
 }
