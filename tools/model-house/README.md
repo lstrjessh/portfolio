@@ -15,4 +15,4 @@ All 46 imported meshes retain their placements. `recover-colors.py` restores bod
 
 The STEP's empty Kitchen Sink node has no mesh to export. The exploded view uses illustrative component offsets: the roof and solar panels lift together, the upper floor and its door move together, and the side wall moves aside. Ground-floor fixtures and the staircase retain their assembled positions. The downloadable GLB keeps the original assembled geometry with explode offsets stored as metadata.
 
-The roof and building retain their source white finish. Solar modules use a dark blue cell material and clear covers to replace their missing textured appearance. These are display materials; original geometry is preserved.
+The walls use light architectural alabaster and off-white stucco with a cool grey side wall, satin zinc-slate roof, natural birch doors and staircase, muted walnut cabinet, glossy porcelain fixtures, and deep blue solar modules with silver aluminum frames and clear glass covers. These are display materials; original geometry is preserved.

@@ -1,15 +1,45 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+import { fetchDecompressedGlb } from "./glbFetch";
+import { acquireInitSlot, getSharedLoader, getSharedRoomTemplate } from "./sharedThree";
 
-type Props = { src: string; label: string; filename: string; onReady: () => void; onError: () => void };
+type ViewPreset = "iso" | "front" | "top" | "side";
+
+const VIEW_DIRECTIONS: Record<ViewPreset, [number, number, number]> = {
+  iso: [1.1, 0.7, -1.4],
+  front: [0, 0.08, -1],
+  top: [0.001, 1, -0.06],
+  side: [1, 0.08, 0],
+};
+
+type Props = {
+  src: string;
+  label: string;
+  filename: string;
+  title: string;
+  fullscreen: boolean;
+  onToggleFullscreen: () => void;
+  onReady: (loadedSrc: string) => void;
+  onError: (failedSrc: string) => void;
+};
+
+type EngineHandle = {
+  renderer: THREE.WebGLRenderer;
+  scene: THREE.Scene;
+  camera: THREE.PerspectiveCamera;
+  controls: OrbitControls;
+  container: HTMLDivElement;
+  loadModel: (nextSrc: string, nextLabel: string) => void;
+  syncFullscreen: () => void;
+  dispose: () => void;
+};
 
 function partName(object: THREE.Object3D) {
-  const name = (object.userData.label || object.name).replace(/_/g, " ");
+  if (object.userData.label) return String(object.userData.label);
+  const name = object.name.replace(/_/g, " ");
   if (/Sharp IR/i.test(name)) return "Infrared sensor";
   if (/LeadScrew Nut/i.test(name)) return "Lead screw nut";
   if (/LeadScrew/i.test(name)) return "Lead screw";
@@ -19,265 +49,901 @@ function partName(object: THREE.Object3D) {
   if (/A4988/i.test(name)) return "Stepper driver";
   if (/Platine/i.test(name)) return "Prototype board";
   if (/^cat\b/i.test(name)) return "Sample object";
-  return name.replace(/_/g, " ").replace(/\s+v\d+$/i, "") || "Component";
+  return name.replace(/\s+v\d+$/i, "") || "Component";
 }
 
-export default function DesignModel({ src, label, filename, onReady, onError }: Props) {
+function disposeObjectTree(root: THREE.Object3D) {
+  root.traverse(object => {
+    if (!(object instanceof THREE.Mesh) && !(object instanceof THREE.LineSegments)) return;
+    object.geometry.dispose();
+    (Array.isArray(object.material) ? object.material : [object.material]).forEach(material => material.dispose());
+  });
+}
+
+export default function DesignModel({ src, label, filename, title, fullscreen, onToggleFullscreen, onReady, onError }: Props) {
   const host = useRef<HTMLDivElement>(null);
+  const engineRef = useRef<EngineHandle | null>(null);
   const resetView = useRef<(() => void) | null>(null);
+  const setCameraPreset = useRef<((preset: ViewPreset) => void) | null>(null);
   const toggleAssembly = useRef<(() => void) | null>(null);
+  const toggleSimulate = useRef<(() => void) | null>(null);
+  const toggleWireframe = useRef<(() => void) | null>(null);
+  const fullscreenRef = useRef(fullscreen);
+  const latestTargetRef = useRef({ src, label });
+  const callbacksRef = useRef({ onReady, onError });
+
   const [exploded, setExploded] = useState(false);
   const [canExplode, setCanExplode] = useState(false);
+  const [canSimulate, setCanSimulate] = useState(false);
+  const [simulating, setSimulating] = useState(false);
+  const [wireframe, setWireframe] = useState(false);
+  const [activeView, setActiveView] = useState<ViewPreset | "">("iso");
   const [status, setStatus] = useState("Loading the assembly…");
   const [failed, setFailed] = useState(false);
   const [selectedPart, setSelectedPart] = useState("");
-  const [downloadUrl, setDownloadUrl] = useState("");
+  const [downloading, setDownloading] = useState(false);
+
+  useEffect(() => {
+    callbacksRef.current = { onReady, onError };
+  }, [onReady, onError]);
+
+  useEffect(() => {
+    fullscreenRef.current = fullscreen;
+    const frame = requestAnimationFrame(() => engineRef.current?.syncFullscreen());
+    return () => cancelAnimationFrame(frame);
+  }, [fullscreen]);
+
+  const downloadModel = useCallback(async () => {
+    if (downloading) return;
+    setDownloading(true);
+    try {
+      const data = await fetchDecompressedGlb(src);
+      const url = URL.createObjectURL(new Blob([data], { type: "model/gltf-binary" }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = filename;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } finally {
+      setDownloading(false);
+    }
+  }, [downloading, filename, src]);
+
+  // Persistent direct-swapchain WebGLRenderer: created once per viewer, reused across v2 <-> v1 switches.
   useEffect(() => {
     const container = host.current;
     if (!container) return;
-    const controller = new AbortController();
+
+    const mountController = new AbortController();
     let disposed = false;
     let renderer: THREE.WebGLRenderer | undefined;
+    let environment: THREE.Texture | undefined;
     let controls: OrbitControls | undefined;
     let scene: THREE.Scene | undefined;
-    let environment: THREE.Texture | undefined;
-    let observer: ResizeObserver | undefined;
+    let resizeObserver: ResizeObserver | undefined;
     let viewportObserver: IntersectionObserver | undefined;
+
+    let modelController: AbortController | null = null;
+    let currentRoot: THREE.Object3D | null = null;
+    let currentGrid: THREE.GridHelper | null = null;
+
     let animation = 0;
+    let simFrame = 0;
+    let dampFrame = 0;
     let hoverFrame = 0;
     let renderFrame = 0;
-    let modelUrl: string | undefined;
-    let releaseSelection = () => {};
+
+    let inViewport = true;
+    let isInteracting = false;
+    let programmaticMove = false;
+    let isWireframe = false;
+    let isSimulating = false;
+    let simElapsed = 0;
+    let simLast = 0;
+    let amount = 0;
+    let expanded = false;
+    let currentPreset: ViewPreset = "iso";
+    let fitted = false;
+    let activeSrc = "";
+
     const highlightedMaterials = new Map<THREE.Material, THREE.Material>();
-    const disposeObject = (root: THREE.Object3D) => root.traverse(object => {
-      if (!(object instanceof THREE.Mesh)) return;
-      object.geometry.dispose();
-      (Array.isArray(object.material) ? object.material : [object.material]).forEach(material => material.dispose());
-    });
-    const load = async () => {
-      try {
-        renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-        renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
-        renderer.outputColorSpace = THREE.SRGBColorSpace;
-        renderer.toneMapping = THREE.ACESFilmicToneMapping;
-        renderer.toneMappingExposure = 1.2;
-        renderer.domElement.setAttribute("aria-label", `${label}. Drag to rotate, arrow keys to pan, and scroll or pinch to zoom.`);
-        renderer.domElement.tabIndex = 0;
-        container.appendChild(renderer.domElement);
-        scene = new THREE.Scene();
-        const pmrem = new THREE.PMREMGenerator(renderer);
-        const room = new RoomEnvironment();
-        environment = pmrem.fromScene(room, .04).texture;
-        room.dispose(); pmrem.dispose();
-        scene.environment = environment;
-        scene.environmentIntensity = .7;
-        scene.add(new THREE.HemisphereLight(0xe6f0eb, 0x344741, 1));
-        const key = new THREE.DirectionalLight(0xedf6f0, 3.4); key.position.set(-1, 2, 1); scene.add(key);
-        const rim = new THREE.DirectionalLight(0xa9d3c9, 2.2); rim.position.set(1, 1, -1); scene.add(rim);
-        const camera = new THREE.PerspectiveCamera(38, 1, .001, 20);
-        controls = new OrbitControls(camera, renderer.domElement);
-        controls.enableDamping = false;
-        controls.enablePan = true;
-        controls.listenToKeyEvents(renderer.domElement);
-        let inViewport = false;
-        // Controls, fitting and resizing can all request a draw in the same frame.
-        const render = () => {
-          if (disposed || renderFrame || !inViewport || document.hidden) return;
-          renderFrame = requestAnimationFrame(() => {
-            renderFrame = 0;
-            if (!disposed && inViewport && !document.hidden && renderer && scene) renderer.render(scene, camera);
-          });
-        };
-        viewportObserver = new IntersectionObserver(([entry]) => {
-          inViewport = entry.isIntersecting;
-          if (inViewport) render();
+    const modelMaterials = new Set<THREE.MeshStandardMaterial>();
+    let parts: { object: THREE.Object3D; position: THREE.Vector3; offset: THREE.Vector3 }[] = [];
+    let componentObjects = new Set<THREE.Object3D>();
+    let pickables: { group: THREE.Object3D; box: THREE.Box3; meshes: THREE.Mesh[] }[] = [];
+    let framingMeshes: { mesh: THREE.Mesh; corners: THREE.Vector3[] }[] = [];
+    let applyKinematics: ((sec: number) => void) | null = null;
+    let resetKinematics: (() => void) | null = null;
+    let selected: THREE.Object3D | null = null;
+    const originals = new Map<THREE.Mesh, THREE.Material | THREE.Material[]>();
+
+    const startEngine = async () => {
+      // Overlap first GLB download while waiting for our staggered 1-frame GPU init slot.
+      void fetchDecompressedGlb(latestTargetRef.current.src).catch(() => {});
+      await acquireInitSlot(mountController.signal);
+      if (disposed) return;
+
+      renderer = new THREE.WebGLRenderer({
+        antialias: true,
+        alpha: true,
+        powerPreference: "high-performance",
+      });
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.outputColorSpace = THREE.SRGBColorSpace;
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.2;
+      renderer.domElement.tabIndex = 0;
+      container.appendChild(renderer.domElement);
+
+      scene = new THREE.Scene();
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      environment = pmrem.fromScene(getSharedRoomTemplate(), 0.04).texture;
+      pmrem.dispose();
+      scene.environment = environment;
+      scene.environmentIntensity = 0.7;
+      scene.add(new THREE.HemisphereLight(0xe6f0eb, 0x344741, 1));
+      const key = new THREE.DirectionalLight(0xedf6f0, 3.4); key.position.set(-1, 2, 1); scene.add(key);
+      const rim = new THREE.DirectionalLight(0xa9d3c9, 2.2); rim.position.set(1, 1, -1); scene.add(rim);
+
+      const camera = new THREE.PerspectiveCamera(38, 1, 0.001, 20);
+      const canvas = renderer.domElement;
+      controls = new OrbitControls(camera, canvas);
+      // Demand-driven inertial damping: buttery-smooth CAD orbit at native 120/144/165Hz, 0% CPU when settled.
+      controls.enableDamping = true;
+      controls.dampingFactor = 0.16;
+      controls.rotateSpeed = 0.88;
+      controls.zoomSpeed = 0.95;
+      controls.enablePan = true;
+      controls.listenToKeyEvents(canvas);
+
+      const drawNow = () => {
+        if (disposed || !renderer || !scene) return;
+        renderer.render(scene, camera);
+      };
+
+      const render = () => {
+        if (disposed || renderFrame || dampFrame || simFrame || !inViewport || document.hidden) return;
+        renderFrame = requestAnimationFrame(() => {
+          renderFrame = 0;
+          if (!disposed && inViewport && !document.hidden) drawNow();
         });
-        viewportObserver.observe(container);
-        document.addEventListener("visibilitychange", render, { signal: controller.signal });
-        controls.addEventListener("change", render);
-        const response = await fetch(src, { signal: controller.signal });
-        if (!response.ok || !response.body) throw new Error("The model could not load.");
-        if (typeof DecompressionStream === "undefined") throw new Error("The 3D model is not supported in this browser.");
-        const data = await new Response(response.body.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
-        controller.signal.throwIfAborted();
-        const gltf = await new GLTFLoader().parseAsync(data, "");
-        if (disposed) { disposeObject(gltf.scene); return; }
-        modelUrl = URL.createObjectURL(new Blob([data], { type: "model/gltf-binary" }));
-        setDownloadUrl(modelUrl);
-        scene.add(gltf.scene);
-        const parts: { object: THREE.Object3D; position: THREE.Vector3; offset: THREE.Vector3 }[] = [];
-        const componentObjects = new Set<THREE.Object3D>();
-        gltf.scene.traverse(object => {
-          if (object.userData.component !== undefined || Array.isArray(object.userData.explode)) componentObjects.add(object);
-          if (Array.isArray(object.userData.explode)) parts.push({ object, position: object.position.clone(), offset: new THREE.Vector3(...object.userData.explode as [number, number, number]) });
-        });
-        setCanExplode(parts.length > 0);
-        let selected: THREE.Object3D | null = null;
-        const originals = new Map<THREE.Mesh, THREE.Material | THREE.Material[]>();
-        const highlight = (object: THREE.Object3D | null) => {
-          if (object === selected) return;
-          for (const [mesh, material] of originals) mesh.material = material;
-          originals.clear(); selected = object;
-          object?.traverse(child => {
-            if (!(child instanceof THREE.Mesh)) return;
-            originals.set(child, child.material);
-            const tint = (material: THREE.Material) => {
-              if (!highlightedMaterials.has(material)) {
-                const clone = material.clone();
-                if (clone instanceof THREE.MeshStandardMaterial) {
-                  clone.color.set("#3aaf7a");
-                  clone.emissive.set("#3fd28f"); clone.emissiveIntensity = .4;
-                  clone.metalness = Math.min(clone.metalness, .15);
-                  clone.roughness = .45;
-                }
-                highlightedMaterials.set(material, clone);
-              }
-              return highlightedMaterials.get(material)!;
-            };
-            child.material = Array.isArray(child.material) ? child.material.map(tint) : tint(child.material);
-          });
-          setSelectedPart(object ? partName(object) : ""); render();
-        };
-        releaseSelection = () => highlight(null);
-        const raycaster = new THREE.Raycaster();
-        const pointer = new THREE.Vector2();
-        const canvas = renderer.domElement;
-        const pick = (x: number, y: number) => {
-          const bounds = canvas.getBoundingClientRect();
-          pointer.set((x - bounds.left) / bounds.width * 2 - 1, -(y - bounds.top) / bounds.height * 2 + 1);
-          raycaster.setFromCamera(pointer, camera);
-          let object: THREE.Object3D | null = raycaster.intersectObject(gltf.scene, true)[0]?.object ?? null;
-          if (componentObjects.size) while (object && !componentObjects.has(object)) object = object.parent;
-          highlight(object);
-        };
-        const activePointers = new Set<number>();
-        let down: { x: number; y: number; id: number } | null = null;
-        const eventOptions = { signal: controller.signal };
-        canvas.addEventListener("pointerdown", event => {
-          cancelAnimationFrame(hoverFrame); activePointers.add(event.pointerId);
-          down = activePointers.size === 1 ? { x: event.clientX, y: event.clientY, id: event.pointerId } : null;
-          highlight(null);
-        }, eventOptions);
-        canvas.addEventListener("pointermove", event => {
-          if (down && Math.hypot(event.clientX - down.x, event.clientY - down.y) > 6) down = null;
-          if (event.pointerType !== "mouse" || event.buttons || activePointers.size) return;
-          cancelAnimationFrame(hoverFrame);
-          hoverFrame = requestAnimationFrame(() => pick(event.clientX, event.clientY));
-        }, eventOptions);
-        canvas.addEventListener("pointerup", event => {
-          if (down?.id === event.pointerId && Math.hypot(event.clientX - down.x, event.clientY - down.y) <= 6) pick(event.clientX, event.clientY);
-          activePointers.delete(event.pointerId); down = null;
-        }, eventOptions);
-        canvas.addEventListener("pointercancel", event => { activePointers.delete(event.pointerId); down = null; }, eventOptions);
-        canvas.addEventListener("pointerleave", event => {
-          cancelAnimationFrame(hoverFrame);
-          if (event.pointerType === "mouse") highlight(null);
-        }, eventOptions);
-        canvas.addEventListener("keydown", event => { if (event.key === "Escape") highlight(null); }, eventOptions);
-        canvas.addEventListener("wheel", () => highlight(null), { ...eventOptions, passive: true });
-        let amount = 0, expanded = false;
-        const framingMeshes: { mesh: THREE.Mesh; corners: THREE.Vector3[] }[] = [];
-        gltf.scene.traverse(object => {
-          if (!(object instanceof THREE.Mesh)) return;
-          object.geometry.computeBoundingBox();
-          const box = object.geometry.boundingBox;
-          if (!box) return;
-          framingMeshes.push({ mesh: object, corners: Array.from({ length: 8 }, (_, i) => new THREE.Vector3(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z)) });
-        });
-        const projected = new THREE.Vector3();
-        const projection = new THREE.Matrix4();
-        const fit = () => {
-          if (!controls) return;
-          gltf.scene.updateMatrixWorld(true);
-          const bounds = new THREE.Box3().setFromObject(gltf.scene);
-          const center = bounds.getCenter(new THREE.Vector3());
-          const size = bounds.getSize(new THREE.Vector3());
-          const length = Math.max(size.x, size.y, size.z);
-          const direction = new THREE.Vector3(1.1, .7, -1.4).normalize();
-          const right = new THREE.Vector3().crossVectors(camera.up, direction).normalize();
-          const up = new THREE.Vector3().crossVectors(direction, right).normalize();
-          const tangent = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
-          let distance = 0;
-          for (let i = 0; i < 8; i++) {
-            const corner = new THREE.Vector3(i & 1 ? bounds.max.x : bounds.min.x, i & 2 ? bounds.max.y : bounds.min.y, i & 4 ? bounds.max.z : bounds.min.z).sub(center);
-            distance = Math.max(distance, Math.abs(corner.dot(right)) / (tangent * camera.aspect) + corner.dot(direction), Math.abs(corner.dot(up)) / tangent + corner.dot(direction));
+      };
+
+      // Self-terminating damping state: runs at full display Hz while camera coasts, halts cleanly once velocity ~ 0.
+      let dampingActive = false;
+      const lastCamPos = new THREE.Vector3();
+      const lastTargetPos = new THREE.Vector3();
+      const stepControlsDamping = () => {
+        if (!controls) return false;
+        programmaticMove = true;
+        controls.update();
+        programmaticMove = false;
+        const moved =
+          camera.position.distanceToSquared(lastCamPos) > 1e-11 ||
+          controls.target.distanceToSquared(lastTargetPos) > 1e-11;
+        lastCamPos.copy(camera.position);
+        lastTargetPos.copy(controls.target);
+        dampingActive = isInteracting || moved;
+        return dampingActive;
+      };
+
+      const startDampingLoop = () => {
+        if (disposed || !controls) return;
+        dampingActive = true;
+        lastCamPos.copy(camera.position);
+        lastTargetPos.copy(controls.target);
+        if (dampFrame || isSimulating) return;
+        const stepDamp = () => {
+          dampFrame = 0;
+          if (disposed || !controls || isSimulating || !inViewport || document.hidden) return;
+          const keepGoing = stepControlsDamping();
+          drawNow();
+          if (keepGoing) {
+            dampFrame = requestAnimationFrame(stepDamp);
           }
-          distance *= expanded ? 1.15 : 1.02;
-          controls.minDistance = length * .3; controls.maxDistance = length * 7;
-          camera.position.copy(center).addScaledVector(direction, distance);
-          camera.lookAt(center);
-          // Center the projected parts, rather than the empty corners of the whole assembly box.
-          for (let iteration = 0; iteration < 4; iteration++) {
-            camera.updateMatrixWorld(true);
-            let left = Infinity, rightEdge = -Infinity, bottom = Infinity, top = -Infinity;
-            for (const { mesh, corners } of framingMeshes) {
-              projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).multiply(mesh.matrixWorld);
-              for (const corner of corners) {
-                projected.copy(corner).applyMatrix4(projection);
-                left = Math.min(left, projected.x); rightEdge = Math.max(rightEdge, projected.x);
-                bottom = Math.min(bottom, projected.y); top = Math.max(top, projected.y);
+        };
+        dampFrame = requestAnimationFrame(stepDamp);
+      };
+
+      controls.addEventListener("start", () => {
+        isInteracting = true;
+        cancelAnimationFrame(animation);
+        setActiveView("");
+        startDampingLoop();
+      });
+      controls.addEventListener("end", () => {
+        isInteracting = false;
+        startDampingLoop();
+      });
+      controls.addEventListener("change", () => {
+        if (!programmaticMove) {
+          setActiveView("");
+          if (!dampFrame) startDampingLoop();
+        }
+      });
+
+      viewportObserver = new IntersectionObserver(([entry]) => {
+        inViewport = entry.isIntersecting;
+        if (inViewport) render();
+      });
+      viewportObserver.observe(container);
+      document.addEventListener("visibilitychange", render, { signal: mountController.signal });
+
+      const updatePickBounds = () => {
+        if (!currentRoot) return;
+        currentRoot.updateMatrixWorld(true);
+        for (const item of pickables) item.box.setFromObject(item.group);
+      };
+
+      const applyWireframe = (next: boolean) => {
+        isWireframe = next;
+        modelMaterials.forEach(mat => { mat.wireframe = next; });
+        highlightedMaterials.forEach(mat => {
+          if (mat instanceof THREE.MeshStandardMaterial) mat.wireframe = next;
+        });
+        setWireframe(next);
+        render();
+      };
+
+      const highlight = (object: THREE.Object3D | null) => {
+        if (object === selected) return;
+        for (const [mesh, material] of originals) mesh.material = material;
+        originals.clear();
+        selected = object;
+        object?.traverse(child => {
+          if (!(child instanceof THREE.Mesh)) return;
+          originals.set(child, child.material);
+          const tint = (material: THREE.Material) => {
+            if (!highlightedMaterials.has(material)) {
+              const clone = material.clone();
+              if (clone instanceof THREE.MeshStandardMaterial) {
+                clone.color.set("#3aaf7a");
+                clone.emissive.set("#3fd28f");
+                clone.emissiveIntensity = 0.4;
+                clone.metalness = Math.min(clone.metalness, 0.15);
+                clone.roughness = 0.45;
+                clone.wireframe = isWireframe;
+              }
+              highlightedMaterials.set(material, clone);
+            }
+            return highlightedMaterials.get(material)!;
+          };
+          child.material = Array.isArray(child.material) ? child.material.map(tint) : tint(child.material);
+        });
+        setSelectedPart(object ? partName(object) : "");
+        render();
+      };
+
+      const raycaster = new THREE.Raycaster();
+      const pointer = new THREE.Vector2();
+      const candidateMeshes: THREE.Mesh[] = [];
+      let lastPickX = -1e9, lastPickY = -1e9;
+      let cachedCanvasRect: DOMRect | null = null;
+
+      const pick = (x: number, y: number, force = false) => {
+        if (!currentRoot || (!force && (isInteracting || dampFrame || Math.hypot(x - lastPickX, y - lastPickY) < 2))) return;
+        lastPickX = x; lastPickY = y;
+        const bounds = cachedCanvasRect ?? canvas.getBoundingClientRect();
+        cachedCanvasRect = bounds;
+        if (!bounds.width || !bounds.height) return;
+        pointer.set(((x - bounds.left) / bounds.width) * 2 - 1, -((y - bounds.top) / bounds.height) * 2 + 1);
+        raycaster.setFromCamera(pointer, camera);
+        candidateMeshes.length = 0;
+        for (const item of pickables) {
+          if (raycaster.ray.intersectsBox(item.box)) {
+            for (const mesh of item.meshes) candidateMeshes.push(mesh);
+          }
+        }
+        let object: THREE.Object3D | null = candidateMeshes.length
+          ? raycaster.intersectObjects(candidateMeshes, false)[0]?.object ?? null
+          : null;
+        if (componentObjects.size) while (object && !componentObjects.has(object)) object = object.parent;
+        highlight(object);
+      };
+
+      const activePointers = new Set<number>();
+      let down: { x: number; y: number; id: number } | null = null;
+      const eventOptions = { signal: mountController.signal };
+      window.addEventListener("scroll", () => { cachedCanvasRect = null; }, { ...eventOptions, passive: true });
+      canvas.addEventListener("pointerenter", () => { cachedCanvasRect = canvas.getBoundingClientRect(); }, eventOptions);
+      canvas.addEventListener("pointerdown", event => {
+        cancelAnimationFrame(hoverFrame);
+        activePointers.add(event.pointerId);
+        down = activePointers.size === 1 ? { x: event.clientX, y: event.clientY, id: event.pointerId } : null;
+        highlight(null);
+      }, eventOptions);
+      canvas.addEventListener("pointermove", event => {
+        if (down && Math.hypot(event.clientX - down.x, event.clientY - down.y) > 6) down = null;
+        if (event.pointerType !== "mouse" || event.buttons || activePointers.size || isInteracting) return;
+        cancelAnimationFrame(hoverFrame);
+        hoverFrame = requestAnimationFrame(() => pick(event.clientX, event.clientY));
+      }, eventOptions);
+      canvas.addEventListener("pointerup", event => {
+        if (down?.id === event.pointerId && Math.hypot(event.clientX - down.x, event.clientY - down.y) <= 6) {
+          cachedCanvasRect = canvas.getBoundingClientRect();
+          pick(event.clientX, event.clientY, true);
+        }
+        activePointers.delete(event.pointerId);
+        down = null;
+      }, eventOptions);
+      canvas.addEventListener("pointercancel", event => { activePointers.delete(event.pointerId); down = null; }, eventOptions);
+      canvas.addEventListener("pointerleave", event => {
+        cancelAnimationFrame(hoverFrame);
+        lastPickX = -1e9; lastPickY = -1e9;
+        cachedCanvasRect = null;
+        if (event.pointerType === "mouse") highlight(null);
+      }, eventOptions);
+      canvas.addEventListener("keydown", event => { if (event.key === "Escape") highlight(null); }, eventOptions);
+      canvas.addEventListener("wheel", () => { highlight(null); startDampingLoop(); }, { ...eventOptions, passive: true });
+
+      const direction = new THREE.Vector3();
+      const right = new THREE.Vector3();
+      const up = new THREE.Vector3();
+      const boundsBox = new THREE.Box3();
+      const scratchSize = new THREE.Vector3();
+      const scratchCorner = new THREE.Vector3();
+      const scratchShift = new THREE.Vector3();
+      const projected = new THREE.Vector3();
+      const projection = new THREE.Matrix4();
+      const viewProj = new THREE.Matrix4();
+
+      const computeFit = (isExpanded: boolean, preset: ViewPreset = currentPreset) => {
+        if (!currentRoot) return { center: new THREE.Vector3(), position: new THREE.Vector3(0, 0, 1), minDistance: 0.1, maxDistance: 10 };
+        direction.set(...VIEW_DIRECTIONS[preset]).normalize();
+        right.crossVectors(camera.up, direction).normalize();
+        up.crossVectors(direction, right).normalize();
+        currentRoot.updateMatrixWorld(true);
+        boundsBox.setFromObject(currentRoot);
+        const center = boundsBox.getCenter(new THREE.Vector3());
+        boundsBox.getSize(scratchSize);
+        const length = Math.max(scratchSize.x, scratchSize.y, scratchSize.z);
+        const tangent = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+        let distance = 0;
+        for (let i = 0; i < 8; i++) {
+          scratchCorner.set(i & 1 ? boundsBox.max.x : boundsBox.min.x, i & 2 ? boundsBox.max.y : boundsBox.min.y, i & 4 ? boundsBox.max.z : boundsBox.min.z).sub(center);
+          distance = Math.max(distance, Math.abs(scratchCorner.dot(right)) / (tangent * camera.aspect) + scratchCorner.dot(direction), Math.abs(scratchCorner.dot(up)) / tangent + scratchCorner.dot(direction));
+        }
+        distance *= isExpanded ? (fullscreenRef.current ? 1.06 : 1.15) : (fullscreenRef.current ? 0.96 : 1.08);
+        const savedPos = camera.position.clone();
+        const savedQuat = camera.quaternion.clone();
+        camera.position.copy(center).addScaledVector(direction, distance);
+        camera.lookAt(center);
+        for (let iteration = 0; iteration < 4; iteration++) {
+          camera.updateMatrixWorld(true);
+          viewProj.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+          let left = Infinity, rightEdge = -Infinity, bottom = Infinity, top = -Infinity;
+          for (const { mesh, corners } of framingMeshes) {
+            projection.multiplyMatrices(viewProj, mesh.matrixWorld);
+            for (const corner of corners) {
+              projected.copy(corner).applyMatrix4(projection);
+              left = Math.min(left, projected.x); rightEdge = Math.max(rightEdge, projected.x);
+              bottom = Math.min(bottom, projected.y); top = Math.max(top, projected.y);
+            }
+          }
+          scratchShift.copy(right).multiplyScalar(((left + rightEdge) / 2) * distance * tangent * camera.aspect)
+            .addScaledVector(up, ((bottom + top) / 2) * distance * tangent);
+          center.add(scratchShift);
+          camera.position.add(scratchShift);
+        }
+        const position = camera.position.clone();
+        camera.position.copy(savedPos);
+        camera.quaternion.copy(savedQuat);
+        return { center, position, minDistance: length * 0.3, maxDistance: length * 7 };
+      };
+
+      const snapControlsTo = (position: THREE.Vector3, target: THREE.Vector3) => {
+        if (!controls) return;
+        cancelAnimationFrame(dampFrame);
+        dampFrame = 0;
+        dampingActive = false;
+        const prevDamp = controls.enableDamping;
+        controls.enableDamping = false;
+        camera.position.copy(position);
+        controls.target.copy(target);
+        programmaticMove = true;
+        controls.update();
+        programmaticMove = false;
+        controls.enableDamping = prevDamp;
+      };
+
+      const fit = (immediate = false, preset: ViewPreset = currentPreset) => {
+        if (!controls || !currentRoot) return;
+        currentPreset = preset;
+        setActiveView(preset);
+        const next = computeFit(expanded, preset);
+        controls.minDistance = next.minDistance;
+        controls.maxDistance = next.maxDistance;
+        snapControlsTo(next.position, next.center);
+        updatePickBounds();
+        if (immediate) drawNow();
+        else render();
+      };
+
+      const stopSimulation = (restoreRest = true) => {
+        if (!isSimulating) return;
+        isSimulating = false;
+        cancelAnimationFrame(simFrame);
+        simFrame = 0;
+        simLast = 0;
+        setSimulating(false);
+        if (restoreRest && resetKinematics) {
+          resetKinematics();
+          updatePickBounds();
+          render();
+        }
+        if (dampingActive) startDampingLoop();
+      };
+
+      const startSimulation = () => {
+        if (!applyKinematics || isSimulating) return;
+        highlight(null);
+        cancelAnimationFrame(animation);
+        cancelAnimationFrame(dampFrame);
+        dampFrame = 0;
+        if (expanded || amount > 0) {
+          expanded = false;
+          amount = 0;
+          setExploded(false);
+          for (const part of parts) part.object.position.copy(part.position);
+          fit(false, currentPreset);
+        }
+        isSimulating = true;
+        simLast = performance.now();
+        setSimulating(true);
+        const stepSim = (now: number) => {
+          if (disposed || !isSimulating) return;
+          const dt = Math.min((now - simLast) / 1000, 0.05);
+          simLast = now;
+          if (inViewport && !document.hidden) {
+            simElapsed += dt;
+            if (dampingActive) stepControlsDamping();
+            applyKinematics?.(simElapsed);
+            drawNow();
+          }
+          simFrame = requestAnimationFrame(stepSim);
+        };
+        simFrame = requestAnimationFrame(stepSim);
+      };
+
+      const animateCameraTo = (preset: ViewPreset) => {
+        if (!controls || !currentRoot) return;
+        highlight(null);
+        dampingActive = false;
+        cancelAnimationFrame(animation);
+        cancelAnimationFrame(dampFrame);
+        dampFrame = 0;
+        currentPreset = preset;
+        setActiveView(preset);
+        const endFit = computeFit(expanded, preset);
+        const startPos = camera.position.clone();
+        const startTarget = controls.target.clone();
+        controls.minDistance = Math.min(controls.minDistance, endFit.minDistance);
+        controls.maxDistance = Math.max(controls.maxDistance, endFit.maxDistance);
+        const start = performance.now();
+        const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+        const tick = (now: number) => {
+          if (disposed || !controls) return;
+          const t = reduced ? 1 : Math.min((now - start) / 340, 1);
+          const ease = (1 - Math.cos(t * Math.PI)) / 2;
+          snapControlsTo(
+             new THREE.Vector3().lerpVectors(startPos, endFit.position, ease),
+            new THREE.Vector3().lerpVectors(startTarget, endFit.center, ease),
+          );
+          drawNow();
+          if (t < 1) {
+            animation = requestAnimationFrame(tick);
+          } else {
+            controls.minDistance = endFit.minDistance;
+            controls.maxDistance = endFit.maxDistance;
+            updatePickBounds();
+          }
+        };
+        animation = requestAnimationFrame(tick);
+      };
+
+      resetView.current = () => {
+        stopSimulation(true);
+        highlight(null);
+        cancelAnimationFrame(animation);
+        fit(true, "iso");
+      };
+      setCameraPreset.current = (preset: ViewPreset) => animateCameraTo(preset);
+      toggleWireframe.current = () => applyWireframe(!isWireframe);
+      toggleSimulate.current = () => {
+        if (isSimulating) stopSimulation(true);
+        else startSimulation();
+      };
+      toggleAssembly.current = () => {
+        if (!controls || !currentRoot) return;
+        dampingActive = false;
+        stopSimulation(true);
+        highlight(null);
+        cancelAnimationFrame(animation);
+        cancelAnimationFrame(dampFrame);
+        dampFrame = 0;
+        expanded = !expanded;
+        setExploded(expanded);
+        const from = amount, to = expanded ? 1 : 0;
+        for (const part of parts) part.object.position.copy(part.position).addScaledVector(part.offset, to);
+        const endFit = computeFit(expanded, currentPreset);
+        for (const part of parts) part.object.position.copy(part.position).addScaledVector(part.offset, from);
+        const startPos = camera.position.clone();
+        const startTarget = controls.target.clone();
+        controls.minDistance = Math.min(controls.minDistance, endFit.minDistance);
+        controls.maxDistance = Math.max(controls.maxDistance, endFit.maxDistance);
+        const start = performance.now();
+        const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+        const curPos = new THREE.Vector3();
+        const curTarget = new THREE.Vector3();
+        const tick = (now: number) => {
+          if (disposed || !controls) return;
+          const t = reduced ? 1 : Math.min((now - start) / 560, 1);
+          const ease = (1 - Math.cos(t * Math.PI)) / 2;
+          amount = from + (to - from) * ease;
+          for (const part of parts) part.object.position.copy(part.position).addScaledVector(part.offset, amount);
+          curPos.lerpVectors(startPos, endFit.position, ease);
+          curTarget.lerpVectors(startTarget, endFit.center, ease);
+          snapControlsTo(curPos, curTarget);
+          drawNow();
+          if (t < 1) {
+            animation = requestAnimationFrame(tick);
+          } else {
+            controls.minDistance = endFit.minDistance;
+            controls.maxDistance = endFit.maxDistance;
+            updatePickBounds();
+          }
+        };
+        animation = requestAnimationFrame(tick);
+      };
+
+      let previousWidth = 0, previousHeight = 0;
+      let previousFullscreen = fullscreenRef.current;
+      const resize = (forceFit = false) => {
+        if (!renderer) return;
+        const width = container.clientWidth, height = container.clientHeight;
+        const fsChanged = previousFullscreen !== fullscreenRef.current;
+        if (!width || !height) return;
+        if (!forceFit && !fsChanged && width === previousWidth && height === previousHeight) return;
+        previousWidth = width; previousHeight = height;
+        previousFullscreen = fullscreenRef.current;
+        cachedCanvasRect = null;
+        if (currentGrid) currentGrid.visible = fullscreenRef.current;
+        if (!fullscreenRef.current && isWireframe) applyWireframe(false);
+        const previousAspect = camera.aspect;
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        renderer.setSize(width, height);
+        camera.aspect = width / height;
+        camera.updateProjectionMatrix();
+        if (!currentRoot) return;
+        if (!fitted || forceFit || fsChanged) {
+          fit(!fitted || forceFit, fsChanged && !fullscreenRef.current ? "iso" : currentPreset);
+          if (!fitted) {
+            fitted = true;
+            setStatus("");
+            callbacksRef.current.onReady(activeSrc);
+          }
+        } else if (controls) {
+          const offset = camera.position.clone().sub(controls.target);
+          offset.multiplyScalar(Math.min(previousAspect, 1) / Math.min(camera.aspect, 1));
+          snapControlsTo(controls.target.clone().add(offset), controls.target);
+          render();
+        }
+      };
+
+      const clearLoadedModel = () => {
+        dampingActive = false;
+        stopSimulation(false);
+        cancelAnimationFrame(animation);
+        cancelAnimationFrame(dampFrame);
+        dampFrame = 0;
+        highlight(null);
+        highlightedMaterials.forEach(mat => mat.dispose());
+        highlightedMaterials.clear();
+        modelMaterials.clear();
+        if (currentRoot && scene) {
+          scene.remove(currentRoot);
+          disposeObjectTree(currentRoot);
+          currentRoot = null;
+        }
+        if (currentGrid && scene) {
+          scene.remove(currentGrid);
+          disposeObjectTree(currentGrid);
+          currentGrid = null;
+        }
+        parts = [];
+        componentObjects = new Set();
+        pickables = [];
+        framingMeshes = [];
+        applyKinematics = null;
+        resetKinematics = null;
+        amount = 0;
+        expanded = false;
+        isWireframe = false;
+        simElapsed = 0;
+        currentPreset = "iso";
+        fitted = false;
+        setExploded(false);
+        setWireframe(false);
+        setSimulating(false);
+        setCanExplode(false);
+        setCanSimulate(false);
+      };
+
+      const loadModel = async (nextSrc: string, nextLabel: string) => {
+        modelController?.abort();
+        const ctrl = new AbortController();
+        modelController = ctrl;
+        activeSrc = nextSrc;
+        canvas.setAttribute("aria-label", `${nextLabel}. Drag to rotate, arrow keys to pan, and scroll or pinch to zoom.`);
+        setFailed(false);
+        if (!currentRoot) setStatus("Loading the assembly…");
+
+        try {
+          const data = await fetchDecompressedGlb(nextSrc, ctrl.signal);
+          if (disposed || ctrl.signal.aborted) return;
+          const gltf = await getSharedLoader().parseAsync(data, "");
+          if (disposed || ctrl.signal.aborted || !scene) {
+            disposeObjectTree(gltf.scene);
+            return;
+          }
+
+          clearLoadedModel();
+          currentRoot = gltf.scene;
+          scene.add(currentRoot);
+
+          currentRoot.updateMatrixWorld(true);
+          const baseBox = new THREE.Box3().setFromObject(currentRoot);
+          const baseSize = baseBox.getSize(new THREE.Vector3());
+          const baseCenter = baseBox.getCenter(new THREE.Vector3());
+          const gridExtent = Math.max(baseSize.x, baseSize.z, baseSize.y * 0.7) * 2.15;
+          const grid = new THREE.GridHelper(gridExtent, 18, 0x3b6e61, 0x1d3436);
+          grid.position.set(baseCenter.x, baseBox.min.y - 0.0004, baseCenter.z);
+          for (const m of Array.isArray(grid.material) ? grid.material : [grid.material]) {
+            m.transparent = true;
+            m.opacity = 0.48;
+            m.depthWrite = false;
+          }
+          grid.visible = fullscreenRef.current;
+          scene.add(grid);
+          currentGrid = grid;
+
+          const labeledObjects = new Map<string, THREE.Object3D[]>();
+          currentRoot.traverse(object => {
+            if (object.userData.component !== undefined || Array.isArray(object.userData.explode)) {
+              componentObjects.add(object);
+              const lbl = partName(object);
+              const list = labeledObjects.get(lbl) ?? [];
+              list.push(object);
+              labeledObjects.set(lbl, list);
+            }
+            if (Array.isArray(object.userData.explode)) {
+              parts.push({
+                object,
+                position: object.position.clone(),
+                offset: new THREE.Vector3(...(object.userData.explode as [number, number, number])),
+              });
+            }
+            if (object instanceof THREE.Mesh) {
+              for (const mat of Array.isArray(object.material) ? object.material : [object.material]) {
+                if (mat instanceof THREE.MeshStandardMaterial) modelMaterials.add(mat);
+              }
+              object.geometry.computeBoundingBox();
+              const box = object.geometry.boundingBox;
+              if (box) {
+                framingMeshes.push({
+                  mesh: object,
+                  corners: Array.from({ length: 8 }, (_, i) => new THREE.Vector3(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z)),
+                });
               }
             }
-            const shift = right.clone().multiplyScalar((left + rightEdge) / 2 * distance * tangent * camera.aspect)
-              .addScaledVector(up, (bottom + top) / 2 * distance * tangent);
-            center.add(shift); camera.position.add(shift);
+          });
+
+          const pickRoots = componentObjects.size ? [...componentObjects] : [currentRoot];
+          for (const group of pickRoots) {
+            const meshes: THREE.Mesh[] = [];
+            group.traverse(child => {
+              if (child instanceof THREE.Mesh) meshes.push(child);
+            });
+            if (meshes.length) pickables.push({ group, box: new THREE.Box3(), meshes });
           }
-          controls.target.copy(center);
-          controls.update(); render();
-        };
-        resetView.current = () => {
-          highlight(null); cancelAnimationFrame(animation); fit();
-        };
-        toggleAssembly.current = () => {
-          highlight(null);
-          cancelAnimationFrame(animation);
-          expanded = !expanded; setExploded(expanded);
-          const from = amount, to = expanded ? 1 : 0;
-          const start = performance.now();
-          const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
-          const tick = (now: number) => {
-            const t = reduced ? 1 : Math.min((now - start) / 600, 1);
-            amount = from + (to - from) * (1 - Math.cos(t * Math.PI)) / 2;
-            for (const part of parts) part.object.position.copy(part.position).addScaledVector(part.offset, amount);
-            fit();
-            if (t < 1 && !disposed) animation = requestAnimationFrame(tick);
+          setCanExplode(parts.length > 0);
+
+          type KinSpin = { object: THREE.Object3D; basePos: THREE.Vector3; baseQuat: THREE.Quaternion; pivotLocal: THREE.Vector3; axisLocal: THREE.Vector3 };
+          type KinSlide = { object: THREE.Object3D; basePos: THREE.Vector3; axisLocal: THREE.Vector3; sideLocal: THREE.Vector3; invScale: number };
+
+          const makeSpin = (object: THREE.Object3D, pivotWorld: THREE.Vector3): KinSpin | null => {
+            const parent = object.parent;
+            if (!parent) return null;
+            parent.updateMatrixWorld(true);
+            const inv = parent.matrixWorld.clone().invert();
+            return {
+              object,
+              basePos: object.position.clone(),
+              baseQuat: object.quaternion.clone(),
+              pivotLocal: pivotWorld.clone().applyMatrix4(inv),
+              axisLocal: new THREE.Vector3(0, 1, 0).transformDirection(inv).normalize(),
+            };
           };
-          animation = requestAnimationFrame(tick);
-        };
-        let fitted = false;
-        let previousWidth = 0, previousHeight = 0;
-        const resize = () => {
-          if (!renderer) return;
-          const width = container.clientWidth, height = container.clientHeight;
-          if (!width || !height || width === previousWidth && height === previousHeight) return;
-          previousWidth = width; previousHeight = height;
-          const previousAspect = camera.aspect;
-          renderer.setSize(width, height);
-          camera.aspect = width / height; camera.updateProjectionMatrix();
-          if (!fitted) {
-            fit(); fitted = true; setStatus(""); onReady();
-          } else if (controls) {
-            const offset = camera.position.clone().sub(controls.target);
-            offset.multiplyScalar(Math.min(previousAspect, 1) / Math.min(camera.aspect, 1));
-            camera.position.copy(controls.target).add(offset);
-            controls.update(); render();
+
+          const makeSlide = (object: THREE.Object3D): KinSlide | null => {
+            const parent = object.parent;
+            if (!parent) return null;
+            parent.updateMatrixWorld(true);
+            const inv = parent.matrixWorld.clone().invert();
+            const worldScale = new THREE.Vector3();
+            parent.getWorldScale(worldScale);
+            return {
+              object,
+              basePos: object.position.clone(),
+              axisLocal: new THREE.Vector3(0, 1, 0).transformDirection(inv).normalize(),
+              sideLocal: new THREE.Vector3(0, 0, 1).transformDirection(inv).normalize(),
+              invScale: 1 / (worldScale.y || 1),
+            };
+          };
+
+          const worldCenterOf = (object: THREE.Object3D) => new THREE.Box3().setFromObject(object).getCenter(new THREE.Vector3());
+          const findAll = (...names: string[]) => names.flatMap(n => labeledObjects.get(n) ?? []);
+          const spinQ = new THREE.Quaternion();
+          const applySpin = (s: KinSpin, angle: number) => {
+            spinQ.setFromAxisAngle(s.axisLocal, angle);
+            s.object.quaternion.copy(spinQ).multiply(s.baseQuat);
+            s.object.position.copy(s.basePos).sub(s.pivotLocal).applyQuaternion(spinQ).add(s.pivotLocal);
+          };
+
+          const platter = labeledObjects.get("Turntable platter")?.[0];
+          const screw = labeledObjects.get("T8 lead screw")?.[0];
+          if (platter && screw) {
+            const platterPivot = worldCenterOf(platter);
+            const screwPivot = worldCenterOf(screw);
+            const isV2 = labeledObjects.has("Z-axis carriage");
+            const platterSpins = [platter, ...findAll("Sample object")].map(o => makeSpin(o, platterPivot)).filter((x): x is KinSpin => Boolean(x));
+            const screwSpins = [screw, ...findAll("Flexible shaft coupler", "Coupling")].map(o => makeSpin(o, screwPivot)).filter((x): x is KinSpin => Boolean(x));
+            const carriageSlides = findAll(
+              "Z-axis carriage",
+              "VL53L1X ToF sensor",
+              "Carriage",
+              "Infrared distance sensor",
+              "Lead screw brass nut",
+              "Linear bearing (left)",
+              "Linear bearing (right)",
+              "Linear bearing",
+            ).map(makeSlide).filter((x): x is KinSlide => Boolean(x));
+
+            const zMin = isV2 ? -0.046 : 0;
+            const zMax = isV2 ? 0.068 : 0.082;
+            applyKinematics = (sec: number) => {
+              const turntableAngle = sec * 1.45;
+              const wave = (1 - Math.cos((sec / 6.4) * Math.PI * 2)) / 2;
+              const zMeters = zMin + (zMax - zMin) * wave;
+              const screwAngle = (zMeters / 0.008) * Math.PI * 2;
+              for (const s of platterSpins) applySpin(s, turntableAngle);
+              for (const s of screwSpins) applySpin(s, screwAngle);
+              for (const sl of carriageSlides) {
+                sl.object.position.copy(sl.basePos).addScaledVector(sl.axisLocal, zMeters * sl.invScale);
+              }
+            };
+            resetKinematics = () => {
+              for (const s of [...platterSpins, ...screwSpins]) {
+                s.object.position.copy(s.basePos);
+                s.object.quaternion.copy(s.baseQuat);
+              }
+              for (const sl of carriageSlides) sl.object.position.copy(sl.basePos);
+            };
+          } else if (labeledObjects.has("Sample cap") && labeledObjects.has("Sample cuvette")) {
+            const cap = makeSlide(labeledObjects.get("Sample cap")![0]);
+            const cuvette = makeSlide(labeledObjects.get("Sample cuvette")![0]);
+            if (cap && cuvette) {
+              const smooth = (t: number) => (t <= 0 ? 0 : t >= 1 ? 1 : (1 - Math.cos(t * Math.PI)) / 2);
+              applyKinematics = (sec: number) => {
+                const p = (sec % 4.8) / 4.8;
+                const capLift = p < 0.2 ? smooth(p / 0.2) : p < 0.8 ? 1 : 1 - smooth((p - 0.8) / 0.2);
+                const capSlide = p < 0.14 ? 0 : p < 0.28 ? smooth((p - 0.14) / 0.14) : p < 0.72 ? 1 : p < 0.86 ? 1 - smooth((p - 0.72) / 0.14) : 0;
+                const cuvLift = p < 0.26 ? 0 : p < 0.48 ? smooth((p - 0.26) / 0.22) : p < 0.56 ? 1 : p < 0.76 ? 1 - smooth((p - 0.56) / 0.2) : 0;
+                cap.object.position.copy(cap.basePos)
+                  .addScaledVector(cap.axisLocal, capLift * 0.028 * cap.invScale)
+                  .addScaledVector(cap.sideLocal, capSlide * 0.022 * cap.invScale);
+                cuvette.object.position.copy(cuvette.basePos)
+                  .addScaledVector(cuvette.axisLocal, cuvLift * 0.036 * cuvette.invScale);
+              };
+              resetKinematics = () => {
+                cap.object.position.copy(cap.basePos);
+                cuvette.object.position.copy(cuvette.basePos);
+              };
+            }
           }
-        };
-        observer = new ResizeObserver(resize); observer.observe(container);
-        resize();
-      } catch (error) {
-        if (!disposed && !controller.signal.aborted) { setFailed(true); setStatus(error instanceof Error ? error.message : "The 3D viewer could not start."); onError(); }
-      }
+          setCanSimulate(Boolean(applyKinematics));
+          resize(true);
+        } catch (error) {
+          if (!disposed && !ctrl.signal.aborted) {
+            setFailed(true);
+            setStatus(error instanceof Error ? error.message : "The 3D viewer could not start.");
+            callbacksRef.current.onError(nextSrc);
+          }
+        }
+      };
+
+      resizeObserver = new ResizeObserver(() => resize());
+      resizeObserver.observe(container);
+      resize();
+
+      engineRef.current = {
+        renderer,
+        scene,
+        camera,
+        controls,
+        container,
+        loadModel: (s, l) => { void loadModel(s, l); },
+        syncFullscreen: () => resize(true),
+        dispose: () => clearLoadedModel(),
+      };
+
+      void loadModel(latestTargetRef.current.src, latestTargetRef.current.label);
     };
-    void load();
+
+    void startEngine();
+
     return () => {
-      disposed = true; controller.abort(); cancelAnimationFrame(animation); cancelAnimationFrame(hoverFrame); cancelAnimationFrame(renderFrame); observer?.disconnect(); viewportObserver?.disconnect(); controls?.dispose();
-      releaseSelection();
-      highlightedMaterials.forEach(material => material.dispose());
-      if (modelUrl) URL.revokeObjectURL(modelUrl);
-      if (scene) disposeObject(scene);
-      environment?.dispose(); renderer?.dispose(); renderer?.forceContextLoss(); renderer?.domElement.remove(); resetView.current = null; toggleAssembly.current = null;
+      disposed = true;
+      mountController.abort();
+      modelController?.abort();
+      cancelAnimationFrame(animation);
+      cancelAnimationFrame(simFrame);
+      cancelAnimationFrame(dampFrame);
+      cancelAnimationFrame(hoverFrame);
+      cancelAnimationFrame(renderFrame);
+      resizeObserver?.disconnect();
+      viewportObserver?.disconnect();
+      controls?.dispose();
+      engineRef.current?.dispose();
+      engineRef.current = null;
+      environment?.dispose();
+      renderer?.dispose();
+      renderer?.forceContextLoss();
+      renderer?.domElement.remove();
+      resetView.current = null;
+      setCameraPreset.current = null;
+      toggleAssembly.current = null;
+      toggleSimulate.current = null;
+      toggleWireframe.current = null;
     };
-  }, [src, label, onReady, onError]);
-  return <><div ref={host} className="design-model-canvas" />{status && <p className="design-model-status" role={failed ? "alert" : "status"}>{status}</p>}{!status && <><div className="design-model-controls">{canExplode && <button onClick={() => toggleAssembly.current?.()} aria-pressed={exploded}>{exploded ? "Assemble" : "Explode"}</button>}<button onClick={() => resetView.current?.()}>Reset view ↺</button>{downloadUrl && <a className="design-model-download" href={downloadUrl} download={filename} title="Download GLB" aria-label="Download 3D model as GLB"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M5 16v5h14v-5" /></svg></a>}</div>{selectedPart && <span className="design-model-part" role="status">{selectedPart}</span>}</>}</>;
+    // Engine stays alive for the lifetime of this viewer card; src swaps run via the lightweight effect below.
+  }, []);
+
+  // Swap models inside the existing warm WebGL context when carousel switches v2 <-> v1.
+  const firstRunRef = useRef(true);
+  useEffect(() => {
+    latestTargetRef.current = { src, label };
+    if (firstRunRef.current) {
+      firstRunRef.current = false;
+      return;
+    }
+    engineRef.current?.loadModel(src, label);
+  }, [src, label]);
+
+  return <>
+    <div ref={host} className="design-model-canvas" />
+    {status && <p className="design-model-status" role={failed ? "alert" : "status"}>{status}</p>}
+    {!status && <>
+      <div className="design-model-controls">
+        {canExplode && <button onClick={() => toggleAssembly.current?.()} aria-pressed={exploded}>{exploded ? "Assemble" : "Explode"}</button>}
+        {canSimulate && <button type="button" onClick={() => toggleSimulate.current?.()} aria-pressed={simulating} className={simulating ? "is-active" : undefined}>{simulating ? "Stop" : "Run"}</button>}
+        {fullscreen && <button type="button" onClick={() => toggleWireframe.current?.()} aria-pressed={wireframe} className={wireframe ? "is-active" : undefined}>Wire</button>}
+        <button onClick={() => resetView.current?.()}>Reset view ↺</button>
+        <button type="button" className="design-model-download" onClick={downloadModel} disabled={downloading} title="Download GLB" aria-label="Download 3D model as GLB">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M5 16v5h14v-5" /></svg>
+        </button>
+        <button type="button" className="design-model-download design-model-fullscreen" onClick={onToggleFullscreen} aria-pressed={fullscreen} title={fullscreen ? "Exit fullscreen" : "Fullscreen"} aria-label={fullscreen ? `Exit ${title} fullscreen` : `Inspect ${title} fullscreen`}>
+          {fullscreen
+            ? <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" /></svg>
+            : <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" /></svg>}
+        </button>
+      </div>
+      {fullscreen && <div className="design-cad-views" role="group" aria-label="CAD camera views">
+        {(["iso", "front", "top", "side"] as const).map(view => (
+          <button key={view} type="button" className={activeView === view ? "is-active" : undefined} onClick={() => setCameraPreset.current?.(view)} aria-pressed={activeView === view}>{view}</button>
+        ))}
+      </div>}
+      {selectedPart && <span className="design-model-part" role="status">{selectedPart}</span>}
+    </>}
+  </>;
 }

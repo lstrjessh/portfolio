@@ -7,19 +7,26 @@ const samples = 28;
 const scanDuration = 11.2;
 const cycleDuration = 13.5;
 const radii = [.66, .87, 1, .96, .77, .5, .44, .48, .64];
+const twoPi = Math.PI * 2;
+const sampleAngles = Array.from({ length: samples + 1 }, (_, s) => s / samples * twoPi);
+const sampleRipple = sampleAngles.map(a => 1 + .08 * Math.cos(a * 3));
+const meridianAngles = Array.from({ length: 8 }, (_, m) => m / 8 * twoPi);
+const meridianRipple = meridianAngles.map(a => 1 + .08 * Math.cos(a * 3));
 
-function point(layer: number, angle: number, rotation: number, center: number) {
-  const radius = radii[layer] * 29 * (1 + .08 * Math.cos(angle * 3));
-  const turn = angle + rotation;
-  return [center + Math.cos(turn) * radius, 145 - layer * 10 + Math.sin(turn) * radius * .3];
+function pointX(layer: number, angle: number, ripple: number, rotation: number, center: number) {
+  return center + Math.cos(angle + rotation) * radii[layer] * 29 * ripple;
 }
 
-const coordinates = (p: number[]) => `${p[0].toFixed(2)} ${p[1].toFixed(2)}`;
+function pointY(layer: number, angle: number, ripple: number, rotation: number) {
+  return 145 - layer * 10 + Math.sin(angle + rotation) * radii[layer] * 8.7 * ripple;
+}
+
 const cloud = Array.from({ length: layers * samples }, (_, i) => {
   const layer = Math.floor(i / samples);
-  return { position: point(layer, i % samples / samples * Math.PI * 2, .6, 311), progress: i / (layers * samples) };
+  const s = i % samples;
+  return `${pointX(layer, sampleAngles[s], sampleRipple[s], .6, 311).toFixed(1)} ${pointY(layer, sampleAngles[s], sampleRipple[s], .6).toFixed(1)}`;
 });
-const dots = (count: number) => cloud.slice(0, count).map(p => `M${coordinates(p.position)}h.01`).join("");
+const dots = (count: number) => cloud.slice(0, count).map(coord => `M${coord}h.01`).join("");
 
 export default function ScanningAnimation() {
   const host = useRef<SVGSVGElement>(null);
@@ -38,20 +45,33 @@ export default function ScanningAnimation() {
       const t = time % cycleDuration;
       const progress = Math.min(t / scanDuration, 1);
       const level = Math.min(Math.floor(progress * layers), layers - 1);
-      const rotation = t / (scanDuration / layers) * Math.PI * 2;
+      const rotation = t / (scanDuration / layers) * twoPi;
       let wire = "";
       for (let layer = 0; layer < layers; layer++) {
-        for (let sample = 0; sample <= samples; sample++) wire += `${sample ? "L" : "M"}${coordinates(point(layer, sample / samples * Math.PI * 2, rotation, 130))}`;
+        for (let s = 0; s <= samples; s++) {
+          const x = pointX(layer, sampleAngles[s], sampleRipple[s], rotation, 130);
+          const y = pointY(layer, sampleAngles[s], sampleRipple[s], rotation);
+          wire += `${s ? "L" : "M"}${x.toFixed(1)} ${y.toFixed(1)}`;
+        }
       }
-      for (let meridian = 0; meridian < 8; meridian++) {
-        for (let layer = 0; layer < layers; layer++) wire += `${layer ? "L" : "M"}${coordinates(point(layer, meridian / 8 * Math.PI * 2, rotation, 130))}`;
+      for (let m = 0; m < 8; m++) {
+        for (let layer = 0; layer < layers; layer++) {
+          const x = pointX(layer, meridianAngles[m], meridianRipple[m], rotation, 130);
+          const y = pointY(layer, meridianAngles[m], meridianRipple[m], rotation);
+          wire += `${layer ? "L" : "M"}${x.toFixed(1)} ${y.toFixed(1)}`;
+        }
       }
       object.current?.setAttribute("d", wire);
       const sensorY = 145 - level * 10;
-      const hitX = Math.min(...Array.from({ length: samples }, (_, sample) => point(level, sample / samples * Math.PI * 2, rotation, 130)[0]));
+      let hitX = Infinity;
+      for (let s = 0; s < samples; s++) {
+        const x = pointX(level, sampleAngles[s], sampleRipple[s], rotation, 130);
+        if (x < hitX) hitX = x;
+      }
+      const hitStr = hitX.toFixed(1);
       sensor.current?.setAttribute("transform", `translate(0 ${sensorY})`);
-      beam.current?.setAttribute("d", `M51 ${sensorY}L${hitX} ${sensorY - 2}L${hitX} ${sensorY + 2}Z`);
-      marker.current?.setAttribute("cx", String(hitX));
+      beam.current?.setAttribute("d", `M51 ${sensorY}L${hitStr} ${sensorY - 2}L${hitStr} ${sensorY + 2}Z`);
+      marker.current?.setAttribute("cx", hitStr);
       marker.current?.setAttribute("cy", String(sensorY));
       const count = Math.floor(progress * cloud.length);
       if (count !== previousCount) { points.current?.setAttribute("d", dots(count)); previousCount = count; }

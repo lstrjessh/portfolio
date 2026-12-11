@@ -1540,7 +1540,7 @@ const Topography = ({
     const onPointerMove = (event: PointerEvent) => {
       // Touch movement would otherwise re-run the pick() raymarch (hundreds of steps)
       // every frame while scrolling or dragging; taps are handled once onPointerDown.
-      if (event.pointerType === 'touch') return;
+      if (!visible || event.pointerType === 'touch') return;
       const { x, y, inside } = locate(event);
       const was = pointer.inside;
       pointer.inside = inside;
@@ -1552,6 +1552,7 @@ const Topography = ({
     };
 
     const onPointerDown = (event: PointerEvent) => {
+      if (!visible) return;
       const s = settingsRef.current;
       const { x, y, inside } = locate(event);
       if (!inside) return;

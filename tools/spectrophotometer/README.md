@@ -11,6 +11,6 @@ python tools/spectrophotometer/capture.py
 python tools/capture-design-posters.py
 ```
 
-`components.mjs` identifies the instrument parts by source OBJ group index. The laptop, external PSU, and their cables are omitted from both the poster and downloadable model. Component positions are preserved; explode vectors are illustrative offsets. Browser geometry is simplified from the source mesh and exported in metres from the original millimetre dimensions.
+`components.mjs` identifies the instrument parts by source OBJ group index. The laptop, external PSU, and their cables are omitted from both the poster and downloadable model. Component positions are preserved; explode vectors are illustrative offsets. Browser geometry is simplified from the source mesh and exported in metres from the original millimetre dimensions. `restyle.mjs` strips unused UVs, simplifies internal sub-assemblies, and applies the lab ceramic, porcelain white, optical sage-teal, titanium, and PCB finishes.
 
 Output: `public/spectrophotometer/default-view.webp` and `model.glb.gz`.
