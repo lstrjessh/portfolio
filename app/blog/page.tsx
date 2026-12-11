@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import SiteHeader from "../SiteHeader";
+import HorizontalRuler from "../HorizontalRuler";
 import { posts } from "./posts";
 
 export const metadata: Metadata = {
@@ -35,6 +36,6 @@ export default function Blog() {
         </li>)}</ol>
       </section>)}
     </div>
-    <footer><Link href="/">← Portfolio</Link><a href="https://www.linkedin.com/in/lstrjessh/">LinkedIn ↗</a><span>© 2026 LESTER HEYRANA</span><Link href="/privacy">Privacy</Link></footer>
+    <footer><HorizontalRuler position="footer" /><Link href="/">← Portfolio</Link><a href="https://www.linkedin.com/in/lstrjessh/">LinkedIn ↗</a><span>© 2026 LESTER HEYRANA</span><Link href="/privacy">Privacy</Link></footer>
   </main>;
 }

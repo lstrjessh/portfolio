@@ -5,6 +5,7 @@ import SiteHeader from "./SiteHeader";
 import ProjectVisual from "./ProjectVisual";
 import HeroBackground from "./HeroBackground";
 import ContactSection from "./ContactSection";
+import HorizontalRuler from "./HorizontalRuler";
 
 function GitHubIcon() {
   return <svg className="link-icon" width="20" height="20" style={{ width: 20, height: 20, maxWidth: "none", maxHeight: "none" }} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .75a11.25 11.25 0 0 0-3.56 21.92c.56.1.77-.24.77-.54v-2.1c-3.13.68-3.79-1.33-3.79-1.33-.51-1.3-1.25-1.65-1.25-1.65-1.02-.7.08-.69.08-.69 1.13.08 1.73 1.16 1.73 1.16 1 1.72 2.63 1.22 3.27.93.1-.73.39-1.22.71-1.5-2.5-.29-5.13-1.25-5.13-5.56 0-1.23.44-2.23 1.16-3.01-.12-.29-.5-1.43.11-2.98 0 0 .95-.3 3.1 1.15a10.8 10.8 0 0 1 5.64 0c2.15-1.46 3.1-1.15 3.1-1.15.61 1.55.23 2.69.11 2.98.72.78 1.16 1.78 1.16 3.01 0 4.32-2.64 5.27-5.15 5.55.4.35.76 1.03.76 2.08v3.11c0 .3.2.65.77.54A11.25 11.25 0 0 0 12 .75Z"/></svg>;
@@ -52,6 +53,6 @@ export default function Home() {
           ].map(group => <div key={group.label}><dt>{group.label}</dt><dd className="tags">{group.items.map(item => <span key={item}>{item}</span>)}</dd></div>)}
         </dl></div></section>
     <ContactSection />
-    <footer><span>© 2026 LESTER HEYRANA</span><span>BASED IN THE PHILIPPINES</span><a href="https://github.com/lstrjessh">GITHUB ↗</a><a href="https://www.linkedin.com/in/lstrjessh/" target="_blank" rel="noopener noreferrer">LINKEDIN ↗</a><Link href="/privacy">PRIVACY</Link></footer>
+    <footer><HorizontalRuler position="footer" /><span>© 2026 LESTER HEYRANA</span><span>BASED IN THE PHILIPPINES</span><a href="https://github.com/lstrjessh">GITHUB ↗</a><a href="https://www.linkedin.com/in/lstrjessh/" target="_blank" rel="noopener noreferrer">LINKEDIN ↗</a><Link href="/privacy">PRIVACY</Link></footer>
   </main>;
 }

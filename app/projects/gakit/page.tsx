@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import SiteHeader from "../../SiteHeader";
+import HorizontalRuler from "../../HorizontalRuler";
 import ProjectVisual from "../../ProjectVisual";
 
 export const metadata: Metadata = {
@@ -68,6 +69,6 @@ export default function Gakit() {
         <div className="system-flow" aria-label={`${system.title} workflow`}><ol>{system.stages.map(stage => <li key={stage}><span className="flow-node" aria-hidden="true"/>{stage}</li>)}</ol></div>
       </section>)}
     </div>
-    <footer><Link href="/#work">← All projects</Link><Link href="/blog/working-on-gakit">GAKIT notes ↗</Link><span>© 2026 LESTER HEYRANA</span><Link href="/privacy">Privacy</Link></footer>
+    <footer><HorizontalRuler position="footer" /><Link href="/#work">← All projects</Link><Link href="/blog/working-on-gakit">GAKIT notes ↗</Link><span>© 2026 LESTER HEYRANA</span><Link href="/privacy">Privacy</Link></footer>
   </main>;
 }

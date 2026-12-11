@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import SiteHeader from "../SiteHeader";
+import HorizontalRuler from "../HorizontalRuler";
 import { designs } from "./items";
 import DesignCard from "../DesignCard";
 import ScanningAnimation from "../ScanningAnimation";
@@ -34,6 +35,6 @@ export default function Designs() {
     <section className="designs-gallery" aria-label="Design collection">
       {designs.map(design => <DesignCard key={design.slug} design={design} diagram={<DesignDiagram slug={design.slug} />} />)}
     </section>
-    <footer><Link href="/">← Portfolio</Link><a href="https://github.com/lstrjessh">GitHub ↗</a><span>© 2026 LESTER HEYRANA</span><Link href="/privacy">Privacy</Link></footer>
+    <footer><HorizontalRuler position="footer" /><Link href="/">← Portfolio</Link><a href="https://github.com/lstrjessh">GitHub ↗</a><span>© 2026 LESTER HEYRANA</span><Link href="/privacy">Privacy</Link></footer>
   </main>;
 }

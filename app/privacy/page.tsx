@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import SiteHeader from "../SiteHeader";
+import HorizontalRuler from "../HorizontalRuler";
 
 export const metadata: Metadata = {
   title: "Privacy | Lester Heyrana",
@@ -25,6 +26,6 @@ export default function Privacy() {
         <p><a href="mailto:lesterjess.heyrana@g.msuiit.edu.ph">Email me</a> with any questions about this policy.</p>
       </div>
     </article>
-    <footer><Link href="/">← Portfolio</Link><span>© 2026 LESTER HEYRANA</span><Link href="/privacy" aria-current="page">Privacy</Link></footer>
+    <footer><HorizontalRuler position="footer" /><Link href="/">← Portfolio</Link><span>© 2026 LESTER HEYRANA</span><Link href="/privacy" aria-current="page">Privacy</Link></footer>
   </main>;
 }
