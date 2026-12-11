@@ -456,26 +456,37 @@ html[data-modal="open"] .ruler-scrollbar{opacity:0;pointer-events:none}
 .site-header a:focus-visible{outline:1px solid var(--accent);outline-offset:4px}
 @media(prefers-reduced-motion:reduce){.site-header .brand,.site-header .brand .domain-suffix,.site-header nav a:not(.nav-cta),.site-header nav a:not(.nav-cta)::after,.site-header .nav-cta,.site-header .nav-cta span{transition:none}}
 
-/* Engineering datasheet contact section */
-.contact-sheet{border-top:1px solid var(--line);border-bottom:1px solid var(--line);display:grid;grid-template-columns:minmax(220px,.65fr) minmax(0,1.5fr);gap:7%;align-items:center}
+/* Engineering title-block & PCB terminal contact section */
+.contact-sheet{position:relative;border-top:1px solid var(--line);border-bottom:1px solid var(--line);display:grid;grid-template-columns:minmax(220px,.65fr) minmax(0,1.5fr);gap:7%;align-items:center}
+.contact-sheet::before{content:"";position:absolute;left:0;right:0;top:-4px;height:8px;pointer-events:none;background-image:repeating-linear-gradient(90deg,rgba(237,243,238,.3) 0 1px,transparent 1px 100px),repeating-linear-gradient(90deg,rgba(237,243,238,.17) 0 1px,transparent 1px 50px),repeating-linear-gradient(90deg,rgba(237,243,238,.09) 0 1px,transparent 1px 10px);background-size:100px 7px,50px 4px,10px 2px;background-repeat:repeat-x;background-position:0 center}
 .contact-heading h2{font-size:clamp(34px,3.8vw,54px);font-weight:500;letter-spacing:-.04em;line-height:1.1;max-width:11ch;margin:14px 0 0}
 .contact-heading h2 span{color:var(--accent)}
 .contact-heading>p{margin:14px 0 0;max-width:34ch;font-size:14px;line-height:1.65;color:var(--muted)}
-.contact-bar{display:flex;align-items:center;justify-content:space-between;gap:20px;padding:22px 24px;border:1px solid var(--line);background:var(--panel);transition:border-color .16s ease}
-.contact-bar:hover{border-color:#456056}
-.contact-address-cell{display:flex;flex-direction:column;gap:8px;min-width:0}
-.contact-key{font:10px/1 var(--font-geist-mono),monospace;letter-spacing:1.3px;color:#83a894}
-.contact-val{font:15px/1.4 var(--font-geist-mono),monospace;color:var(--text);overflow-wrap:anywhere;transition:color .16s ease}
-.contact-val:hover{color:var(--accent)}
-.contact-bar-actions{display:inline-flex;align-items:center;gap:10px;flex-shrink:0}
-.contact-copy{border:1px solid #456056;background:transparent;padding:12px 15px;font:11px/1 var(--font-geist-mono),monospace;letter-spacing:.9px;text-transform:uppercase;color:var(--accent);cursor:pointer;transition:border-color .16s ease,background-color .16s ease,color .16s ease}
-.contact-copy:hover,.contact-copy:focus-visible{border-color:var(--accent);background:rgba(169,230,197,.08)}
-.contact-copy.is-copied{border-color:var(--accent);background:var(--accent);color:var(--bg)}
-.contact-send{display:inline-flex;align-items:center;gap:12px;border:1px solid var(--accent);background:var(--accent);color:#102019;padding:12px 18px;font-size:13px;font-weight:700;line-height:1;white-space:nowrap;transition:opacity .16s ease,transform .1s ease}
-.contact-send span{display:inline-block;transition:transform .16s ease}
-.contact-send:hover{opacity:.92}
-.contact-send:hover span{transform:translate(2px,-2px)}
-.contact-send:active,.contact-copy:active{transform:translateY(1px)}
-.contact-sheet a:focus-visible,.contact-sheet button:focus-visible{outline:1px solid var(--accent);outline-offset:3px}
+.contact-plate{position:relative;border:1px solid var(--line);background-color:#0e181d;background-image:radial-gradient(rgba(169,230,197,.08) 1px,transparent 1px);background-size:20px 20px;transition:border-color .2s ease}
+.contact-plate.is-energized{border-color:#4b6e62}
+.plate-corner{position:absolute;width:9px;height:9px;pointer-events:none}
+.plate-corner::before,.plate-corner::after{content:"";position:absolute;background:var(--accent);opacity:.55;transition:opacity .2s ease}
+.plate-corner::before{left:4px;top:0;width:1px;height:9px}
+.plate-corner::after{top:4px;left:0;height:1px;width:9px}
+.contact-plate.is-energized .plate-corner::before,.contact-plate.is-energized .plate-corner::after{opacity:1}
+.plate-tl{top:-5px;left:-5px}.plate-tr{top:-5px;right:-5px}.plate-bl{bottom:-5px;left:-5px}.plate-br{bottom:-5px;right:-5px}
+.plate-head{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:16px;padding:12px 20px;border-bottom:1px solid var(--line);background:rgba(11,18,22,.55)}
+.plate-cell-label,.plate-cell-meta{font:9.5px/1 var(--font-geist-mono),monospace;letter-spacing:1.3px;color:#83a894;white-space:nowrap}
+.plate-cell-meta{color:var(--muted)}
+.plate-rule{position:relative;display:block;height:7px;background-image:linear-gradient(90deg,transparent,rgba(169,230,197,.22) 15%,rgba(169,230,197,.22) 85%,transparent),repeating-linear-gradient(90deg,rgba(169,230,197,.32) 0 1px,transparent 1px 40px);background-size:100% 1px,40px 5px;background-repeat:no-repeat,repeat-x;background-position:center,center}
+.plate-body{position:relative;padding:24px 20px 28px}
+.plate-email{display:inline-block;font:clamp(14px,1.45vw,21px)/1.35 var(--font-geist-mono),monospace;letter-spacing:-.02em;color:var(--text);overflow-wrap:anywhere;transition:color .16s ease}
+.plate-email:hover{color:var(--accent)}
+.plate-scale{position:absolute;left:20px;right:20px;bottom:0;height:6px;pointer-events:none;background-image:repeating-linear-gradient(90deg,rgba(169,230,197,.32) 0 1px,transparent 1px 80px),repeating-linear-gradient(90deg,rgba(169,230,197,.18) 0 1px,transparent 1px 40px),repeating-linear-gradient(90deg,rgba(169,230,197,.1) 0 1px,transparent 1px 8px);background-size:80px 6px,40px 4px,8px 2px;background-repeat:repeat-x;background-position:0 bottom}
+.plate-actions{display:grid;grid-template-columns:1fr 1fr;border-top:1px solid var(--line)}
+.plate-copy,.plate-send{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:15px 20px;font:11.5px/1 var(--font-geist-mono),monospace;letter-spacing:.9px;text-transform:uppercase;cursor:pointer;transition:background-color .16s ease,color .16s ease}
+.plate-copy{border:0;border-right:1px solid var(--line);background:transparent;color:var(--accent)}
+.plate-copy:hover,.plate-copy:focus-visible{background:rgba(169,230,197,.08)}
+.plate-copy.is-copied{background:rgba(169,230,197,.16);color:var(--text)}
+.plate-send{background:var(--accent);color:#102019;font-weight:700}
+.plate-send:hover{background:#bcefd3}
+.plate-btn-mark{display:inline-flex;align-items:center;font-size:14px;line-height:1;transition:transform .16s ease}
+.plate-send:hover .plate-btn-mark{transform:translate(2px,-2px)}
+.contact-sheet a:focus-visible,.contact-sheet button:focus-visible{outline:1px solid var(--accent);outline-offset:-2px}
 @media(max-width:960px){.contact-sheet{grid-template-columns:minmax(0,1fr);gap:24px}.contact-heading h2{max-width:none}.contact-heading>p{max-width:52ch}}
-@media(max-width:640px){.contact-bar{flex-direction:column;align-items:stretch;gap:16px;padding:18px}.contact-val{font-size:13px}.contact-bar-actions{display:grid;grid-template-columns:1fr 1fr}.contact-copy,.contact-send{justify-content:center;text-align:center}}
+@media(max-width:560px){.plate-head{grid-template-columns:auto auto;justify-content:space-between;padding:11px 16px}.plate-rule{display:none}.plate-body{padding:20px 16px 24px}.plate-scale{left:16px;right:16px}.plate-actions{grid-template-columns:1fr}.plate-copy{border-right:0;border-bottom:1px solid var(--line)}.plate-copy,.plate-send{padding:14px 16px}}
