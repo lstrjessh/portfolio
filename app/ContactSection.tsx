@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { ArrowUpRight, Check, Copy } from "lucide-react";
+import HorizontalRuler from "./HorizontalRuler";
 
 const EMAIL = "lstrjessh@gmail.com";
 
@@ -27,6 +28,7 @@ export default function ContactSection() {
 
   return (
     <section className="contact-sheet section" id="contact">
+      <HorizontalRuler position="section" direction="right" />
       <div className="contact-heading">
         <span className="section-label">03 / CONTACT</span>
         <h2>Open for engineering work<span>.</span></h2>

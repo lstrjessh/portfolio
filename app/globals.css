@@ -438,13 +438,16 @@ html[data-modal="open"] .ruler-scrollbar{opacity:0;pointer-events:none}
 .site-header{position:relative;border-bottom:0;padding-bottom:12px}
 footer{position:relative;border-top:0!important;padding-top:30px}
 .header-ruler{position:absolute;left:0;right:0;bottom:-10px;z-index:2;height:20px;overflow:hidden;pointer-events:none}
-.footer-ruler{top:-4px;bottom:auto}
+.footer-ruler,.section-ruler{top:-4px;bottom:auto}
 .header-ruler-track{position:absolute;top:0;left:calc(6% - 300px);right:-1200px;height:100%;background-image:repeating-linear-gradient(90deg,rgba(237,243,238,.38) 0 1px,transparent 1px 100px),repeating-linear-gradient(90deg,rgba(237,243,238,.22) 0 1px,transparent 1px 50px),repeating-linear-gradient(90deg,rgba(237,243,238,.13) 0 1px,transparent 1px 10px);background-size:100px 7px,50px 4.5px,10px 2px;background-repeat:repeat-x;background-position:0 1px,0 2.25px,0 3.5px}
+.header-ruler-track.is-reverse{left:calc(6% - 1500px);right:-300px}
 .header-ruler-track span{position:absolute;top:11px;transform:translateX(-50%);font:7.5px/1 var(--font-geist-mono),monospace;letter-spacing:.04em;color:rgba(237,243,238,.34);font-variant-numeric:tabular-nums;user-select:none}
 @keyframes header-ruler-scroll{from{transform:translate3d(0,0,0)}to{transform:translate3d(-1200px,0,0)}}
+@keyframes header-ruler-scroll-reverse{from{transform:translate3d(0,0,0)}to{transform:translate3d(1200px,0,0)}}
 @supports(animation-timeline:scroll()){
   @media(prefers-reduced-motion:no-preference){
     .header-ruler-track{animation:header-ruler-scroll linear both;animation-timeline:scroll(root);will-change:transform}
+    .header-ruler-track.is-reverse{animation-name:header-ruler-scroll-reverse}
   }
 }
 
@@ -468,15 +471,14 @@ footer{position:relative;border-top:0!important;padding-top:30px}
 .site-header .nav-cta:hover span,.site-header .nav-cta:focus-visible span{transform:translate(2px,-2px)}
 .site-header .nav-cta:active{background:rgba(169,230,197,.16);transform:translateY(1px)}
 .site-header a:focus-visible{outline:1px solid var(--accent);outline-offset:4px}
+@media(max-width:800px){.site-header,.designs-page .site-header{padding-top:16px;padding-bottom:26px;gap:14px}.site-header .nav-cta{padding:8px 12px}}
 @media(prefers-reduced-motion:reduce){.site-header .brand,.site-header .brand .domain-suffix,.site-header nav a:not(.nav-cta),.site-header nav a:not(.nav-cta)::after,.site-header .nav-cta,.site-header .nav-cta span{transition:none}}
 
-/* Full-width graded section dividers phase-aligned to the 6% content origin */
-.work,.about,.contact-sheet,.blog-heading{position:relative;overflow-x:clip}
-.work,.about,.contact-sheet{border-top:1px solid var(--line)}
-.blog-heading{border-bottom:1px solid var(--line)}
-.work::before,.about::before,.contact-sheet::before{content:"";position:absolute;left:calc(6% - 300px);right:0;top:-4px;height:8px;pointer-events:none;background-image:repeating-linear-gradient(90deg,rgba(237,243,238,.3) 0 1px,transparent 1px 100px),repeating-linear-gradient(90deg,rgba(237,243,238,.17) 0 1px,transparent 1px 50px),repeating-linear-gradient(90deg,rgba(237,243,238,.09) 0 1px,transparent 1px 10px);background-size:100px 7px,50px 4px,10px 2px;background-repeat:repeat-x;background-position:0 center}
-.blog-heading::after{content:"";position:absolute;left:calc(6% - 300px);right:0;bottom:-4px;height:8px;pointer-events:none;background-image:repeating-linear-gradient(90deg,rgba(237,243,238,.3) 0 1px,transparent 1px 100px),repeating-linear-gradient(90deg,rgba(237,243,238,.17) 0 1px,transparent 1px 50px),repeating-linear-gradient(90deg,rgba(237,243,238,.09) 0 1px,transparent 1px 10px);background-size:100px 7px,50px 4px,10px 2px;background-repeat:repeat-x;background-position:0 center}
-@media(max-width:700px){.header-ruler-track,.work::before,.about::before,.contact-sheet::before,.blog-heading::after{left:calc(5% - 300px)}}
+/* Borderless section seams replaced by alternating scroll-driven labeled rulers */
+.work,.about,.contact-sheet,.blog-heading{position:relative}
+.work,.about,.contact-sheet{border-top:0}
+.blog-heading{border-bottom:0}
+@media(max-width:700px){.header-ruler-track{left:calc(5% - 300px)}.header-ruler-track.is-reverse{left:calc(5% - 1500px)}}
 
 /* Engineering title-block & PCB terminal contact section */
 .contact-sheet{display:grid;grid-template-columns:minmax(220px,.65fr) minmax(0,1.5fr);gap:7%;align-items:center}

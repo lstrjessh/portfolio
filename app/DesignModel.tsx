@@ -257,14 +257,23 @@ export default function DesignModel({ src, label, filename, title, fullscreen, o
       const camera = new THREE.PerspectiveCamera(38, 1, 0.001, 50);
       const canvas = renderer.domElement;
       controls = new OrbitControls(camera, canvas);
-      // Demand-driven inertial damping: buttery-smooth CAD orbit at native 120/144/165Hz, 0% CPU when settled.
+      // Demand-driven inertial damping: buttery-smooth CAD orbit & screen-space pan at native display Hz, 0% CPU when settled.
       controls.enableDamping = true;
       controls.dampingFactor = 0.16;
       controls.rotateSpeed = 0.88;
+      controls.panSpeed = 1.0;
       controls.zoomSpeed = 0.95;
+      controls.screenSpacePanning = true;
       controls.enableZoom = fullscreenRef.current;
       controls.enablePan = true;
+      controls.mouseButtons = {
+        LEFT: THREE.MOUSE.ROTATE,
+        MIDDLE: THREE.MOUSE.PAN,
+        RIGHT: THREE.MOUSE.PAN,
+      };
       controls.listenToKeyEvents(canvas);
+
+      const isActiveView = () => !document.hidden && (inViewport || fullscreenRef.current || isInteracting);
 
       const drawNow = () => {
         if (disposed || !renderer || !scene) return;
@@ -272,19 +281,21 @@ export default function DesignModel({ src, label, filename, title, fullscreen, o
       };
 
       const render = () => {
-        if (disposed || renderFrame || dampFrame || simFrame || !inViewport || document.hidden) return;
+        if (disposed || renderFrame || dampFrame || simFrame || !isActiveView()) return;
         renderFrame = requestAnimationFrame(() => {
           renderFrame = 0;
-          if (!disposed && inViewport && !document.hidden) drawNow();
+          if (!disposed && isActiveView()) drawNow();
         });
       };
 
-      // Self-terminating damping state: runs at full display Hz while camera coasts, halts cleanly once velocity ~ 0.
+      // Self-terminating dt-normalized damping state: identical feel at 60/120/144/165Hz, 0% CPU once settled.
       let dampingActive = false;
+      let dampLast = 0;
       const lastCamPos = new THREE.Vector3();
       const lastTargetPos = new THREE.Vector3();
-      const stepControlsDamping = () => {
+      const stepControlsDamping = (dt = 0.016) => {
         if (!controls) return false;
+        controls.dampingFactor = 1 - Math.exp(-dt * 14);
         programmaticMove = true;
         controls.update();
         programmaticMove = false;
@@ -303,19 +314,25 @@ export default function DesignModel({ src, label, filename, title, fullscreen, o
         lastCamPos.copy(camera.position);
         lastTargetPos.copy(controls.target);
         if (dampFrame || isSimulating) return;
-        const stepDamp = () => {
+        dampLast = 0;
+        const stepDamp = (now: number) => {
           dampFrame = 0;
-          if (disposed || !controls || isSimulating || !inViewport || document.hidden) return;
-          const keepGoing = stepControlsDamping();
+          if (disposed || !controls || isSimulating || !isActiveView()) return;
+          const dt = dampLast ? Math.min((now - dampLast) / 1000, 0.05) : 0.016;
+          dampLast = now;
+          const keepGoing = stepControlsDamping(dt);
           drawNow();
           if (keepGoing) {
             dampFrame = requestAnimationFrame(stepDamp);
+          } else {
+            dampLast = 0;
           }
         };
         dampFrame = requestAnimationFrame(stepDamp);
       };
 
       controls.addEventListener("start", () => {
+        inViewport = true;
         isInteracting = true;
         cancelAnimationFrame(animation);
         setActiveView("");
@@ -327,13 +344,14 @@ export default function DesignModel({ src, label, filename, title, fullscreen, o
       });
       controls.addEventListener("change", () => {
         if (!programmaticMove) {
+          inViewport = true;
           setActiveView("");
           if (!dampFrame) startDampingLoop();
         }
       });
 
       viewportObserver = new IntersectionObserver(([entry]) => {
-        inViewport = entry.isIntersecting;
+        inViewport = entry.isIntersecting || fullscreenRef.current;
         if (inViewport) render();
       });
       viewportObserver.observe(container);
@@ -415,12 +433,23 @@ export default function DesignModel({ src, label, filename, title, fullscreen, o
       let down: { x: number; y: number; id: number } | null = null;
       const eventOptions = { signal: mountController.signal };
       window.addEventListener("scroll", () => { cachedCanvasRect = null; }, { ...eventOptions, passive: true });
+      window.addEventListener("blur", () => {
+        isInteracting = false;
+        activePointers.clear();
+        down = null;
+      }, eventOptions);
+      canvas.addEventListener("contextmenu", event => { event.preventDefault(); }, eventOptions);
+      canvas.addEventListener("mousedown", event => {
+        if (event.button === 1) event.preventDefault();
+      }, eventOptions);
       canvas.addEventListener("pointerenter", () => { cachedCanvasRect = canvas.getBoundingClientRect(); }, eventOptions);
       canvas.addEventListener("pointerdown", event => {
+        inViewport = true;
         cancelAnimationFrame(hoverFrame);
         activePointers.add(event.pointerId);
-        down = activePointers.size === 1 ? { x: event.clientX, y: event.clientY, id: event.pointerId } : null;
+        down = activePointers.size === 1 && event.button === 0 ? { x: event.clientX, y: event.clientY, id: event.pointerId } : null;
         highlight(null);
+        canvas.focus({ preventScroll: true });
       }, eventOptions);
       canvas.addEventListener("pointermove", event => {
         if (down && Math.hypot(event.clientX - down.x, event.clientY - down.y) > 6) down = null;
@@ -436,15 +465,31 @@ export default function DesignModel({ src, label, filename, title, fullscreen, o
         activePointers.delete(event.pointerId);
         down = null;
       }, eventOptions);
-      canvas.addEventListener("pointercancel", event => { activePointers.delete(event.pointerId); down = null; }, eventOptions);
+      canvas.addEventListener("pointercancel", event => {
+        activePointers.delete(event.pointerId);
+        isInteracting = false;
+        down = null;
+      }, eventOptions);
+      canvas.addEventListener("lostpointercapture", event => {
+        activePointers.delete(event.pointerId);
+        if (activePointers.size === 0) isInteracting = false;
+      }, eventOptions);
       canvas.addEventListener("pointerleave", event => {
         cancelAnimationFrame(hoverFrame);
         lastPickX = -1e9; lastPickY = -1e9;
         cachedCanvasRect = null;
         if (event.pointerType === "mouse") highlight(null);
       }, eventOptions);
-      canvas.addEventListener("keydown", event => { if (event.key === "Escape") highlight(null); }, eventOptions);
-      canvas.addEventListener("wheel", () => { highlight(null); startDampingLoop(); }, { ...eventOptions, passive: true });
+      canvas.addEventListener("keydown", event => {
+        inViewport = true;
+        if (event.key === "Escape") highlight(null);
+      }, eventOptions);
+      canvas.addEventListener("wheel", () => {
+        if (!controls?.enableZoom) return;
+        inViewport = true;
+        highlight(null);
+        startDampingLoop();
+      }, { ...eventOptions, passive: true });
 
       const direction = new THREE.Vector3();
       const right = new THREE.Vector3();
@@ -505,12 +550,15 @@ export default function DesignModel({ src, label, filename, title, fullscreen, o
         if (!controls) return;
         cancelAnimationFrame(dampFrame);
         dampFrame = 0;
+        dampLast = 0;
         dampingActive = false;
         const prevDamp = controls.enableDamping;
         controls.enableDamping = false;
+        programmaticMove = true;
+        // Flush any lingering _panOffset / _sphericalDelta before snapping so residual velocity never shifts target.
+        controls.update();
         camera.position.copy(position);
         controls.target.copy(target);
-        programmaticMove = true;
         controls.update();
         programmaticMove = false;
         controls.enableDamping = prevDamp;
@@ -564,9 +612,9 @@ export default function DesignModel({ src, label, filename, title, fullscreen, o
           if (disposed || !isSimulating) return;
           const dt = Math.min((now - simLast) / 1000, 0.05);
           simLast = now;
-          if (inViewport && !document.hidden) {
+          if (isActiveView()) {
             simElapsed += dt;
-            if (dampingActive) stepControlsDamping();
+            if (dampingActive) stepControlsDamping(dt);
             applyKinematics?.(simElapsed);
             drawNow();
           }
@@ -673,9 +721,10 @@ export default function DesignModel({ src, label, filename, title, fullscreen, o
         const width = container.clientWidth, height = container.clientHeight;
         const fsChanged = previousFullscreen !== fullscreenRef.current;
         if (!width || !height) return;
-        if (!forceFit && !fsChanged && width === previousWidth && height === previousHeight) return;
+        if (!forceFit && !fsChanged && (isInteracting || (width === previousWidth && height === previousHeight))) return;
         previousWidth = width; previousHeight = height;
         previousFullscreen = fullscreenRef.current;
+        if (fullscreenRef.current) inViewport = true;
         cachedCanvasRect = null;
         if (controls) controls.enableZoom = fullscreenRef.current;
         if (currentGrid && currentGrid.material instanceof THREE.ShaderMaterial) {
