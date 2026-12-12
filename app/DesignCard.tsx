@@ -36,7 +36,11 @@ export default function DesignCard({ design, diagram }: Props) {
         <h2>{design.title}</h2>
         <p>{design.description}</p>
         {diagram}
-        <p className="design-spec-line">{activeSpecs.parts} parts · {activeSpecs.envelope}</p>
+        <dl className="design-specs">
+          <div><dt>REV</dt><dd>{activeSpecs.rev}</dd></div>
+          <div><dt>PARTS</dt><dd>{activeSpecs.parts}</dd></div>
+          <div><dt>ENVELOPE</dt><dd>{activeSpecs.envelope}</dd></div>
+        </dl>
       </div>
     </article>
   </div>;

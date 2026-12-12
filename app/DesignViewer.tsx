@@ -139,7 +139,7 @@ export default function DesignViewer({
       {fullscreen && <div className="design-fullscreen-header">
         <span className="section-label">{category}</span>
         <strong>{title}{hasCarousel && <span className="design-version-inline">{current.label}</span>}</strong>
-        <span className="design-fullscreen-specs">{specs.parts} parts · {specs.envelope}</span>
+        <span className="design-fullscreen-specs">REV {specs.rev} · {specs.parts} parts · {specs.envelope}</span>
       </div>}
       {!fullscreen && hasCarousel && <span className="design-version-badge" aria-live="polite">{current.label}</span>}
       {hasCarousel && <>

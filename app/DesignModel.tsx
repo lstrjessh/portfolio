@@ -60,6 +60,75 @@ function disposeObjectTree(root: THREE.Object3D) {
   });
 }
 
+function createInfiniteCadGrid(baseSpan: number, initialOpacity: number): THREE.Mesh {
+  const unit = Math.max(baseSpan / 28, 0.002);
+  const planeSize = baseSpan * 36;
+  const geom = new THREE.PlaneGeometry(planeSize, planeSize);
+  geom.rotateX(-Math.PI / 2);
+
+  const mat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uStep: { value: unit },
+      uFadeStart: { value: baseSpan * 1.8 },
+      uFadeEnd: { value: baseSpan * 12.0 },
+      uOpacity: { value: initialOpacity },
+      uMinorColor: { value: new THREE.Color(0x2d4c4d) },
+      uMajorColor: { value: new THREE.Color(0x4a7f70) },
+    },
+    vertexShader: /* glsl */ `
+      varying vec3 vLocal;
+      varying vec3 vWorld;
+      void main() {
+        vLocal = position;
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorld = wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uStep;
+      uniform float uFadeStart;
+      uniform float uFadeEnd;
+      uniform float uOpacity;
+      uniform vec3 uMinorColor;
+      uniform vec3 uMajorColor;
+      varying vec3 vLocal;
+      varying vec3 vWorld;
+
+      float gridFactor(vec2 coord, float scale) {
+        vec2 p = coord / scale;
+        vec2 grid = abs(fract(p - 0.5) - 0.5) / max(fwidth(p), vec2(1e-4));
+        float line = min(grid.x, grid.y);
+        return 1.0 - min(line, 1.0);
+      }
+
+      void main() {
+        float minor = gridFactor(vLocal.xz, uStep);
+        float major = gridFactor(vLocal.xz, uStep * 5.0);
+
+        float dist = length(vLocal.xz);
+        float radialFade = 1.0 - smoothstep(uFadeStart, uFadeEnd, dist);
+        vec3 viewDir = normalize(cameraPosition - vWorld);
+        float angleFade = smoothstep(0.02, 0.24, abs(viewDir.y));
+        float fade = radialFade * angleFade;
+
+        vec3 color = mix(uMinorColor, uMajorColor, major);
+        float alpha = max(minor * 0.44, major * 0.78) * uOpacity * fade;
+        if (alpha < 0.004) discard;
+        gl_FragColor = vec4(color, alpha);
+      }
+    `,
+  });
+
+  const mesh = new THREE.Mesh(geom, mat);
+  mesh.renderOrder = -1;
+  mesh.frustumCulled = false;
+  return mesh;
+}
+
 export default function DesignModel({ src, label, filename, title, fullscreen, onToggleFullscreen, onReady, onError }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const engineRef = useRef<EngineHandle | null>(null);
@@ -125,7 +194,7 @@ export default function DesignModel({ src, label, filename, title, fullscreen, o
 
     let modelController: AbortController | null = null;
     let currentRoot: THREE.Object3D | null = null;
-    let currentGrid: THREE.GridHelper | null = null;
+    let currentGrid: THREE.Mesh | null = null;
 
     let animation = 0;
     let simFrame = 0;
@@ -185,7 +254,7 @@ export default function DesignModel({ src, label, filename, title, fullscreen, o
       const key = new THREE.DirectionalLight(0xedf6f0, 3.4); key.position.set(-1, 2, 1); scene.add(key);
       const rim = new THREE.DirectionalLight(0xa9d3c9, 2.2); rim.position.set(1, 1, -1); scene.add(rim);
 
-      const camera = new THREE.PerspectiveCamera(38, 1, 0.001, 20);
+      const camera = new THREE.PerspectiveCamera(38, 1, 0.001, 50);
       const canvas = renderer.domElement;
       controls = new OrbitControls(camera, canvas);
       // Demand-driven inertial damping: buttery-smooth CAD orbit at native 120/144/165Hz, 0% CPU when settled.
@@ -609,7 +678,9 @@ export default function DesignModel({ src, label, filename, title, fullscreen, o
         previousFullscreen = fullscreenRef.current;
         cachedCanvasRect = null;
         if (controls) controls.enableZoom = fullscreenRef.current;
-        if (currentGrid) currentGrid.visible = fullscreenRef.current;
+        if (currentGrid && currentGrid.material instanceof THREE.ShaderMaterial) {
+          currentGrid.material.uniforms.uOpacity.value = fullscreenRef.current ? 0.72 : 0.58;
+        }
         if (!fullscreenRef.current && isWireframe) applyWireframe(false);
         const previousAspect = camera.aspect;
         renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
@@ -697,15 +768,9 @@ export default function DesignModel({ src, label, filename, title, fullscreen, o
           const baseBox = new THREE.Box3().setFromObject(currentRoot);
           const baseSize = baseBox.getSize(new THREE.Vector3());
           const baseCenter = baseBox.getCenter(new THREE.Vector3());
-          const gridExtent = Math.max(baseSize.x, baseSize.z, baseSize.y * 0.7) * 2.15;
-          const grid = new THREE.GridHelper(gridExtent, 18, 0x3b6e61, 0x1d3436);
+          const baseSpan = Math.max(baseSize.x, baseSize.z, baseSize.y * 0.7);
+          const grid = createInfiniteCadGrid(baseSpan, fullscreenRef.current ? 0.72 : 0.58);
           grid.position.set(baseCenter.x, baseBox.min.y - 0.0004, baseCenter.z);
-          for (const m of Array.isArray(grid.material) ? grid.material : [grid.material]) {
-            m.transparent = true;
-            m.opacity = 0.48;
-            m.depthWrite = false;
-          }
-          grid.visible = fullscreenRef.current;
           scene.add(grid);
           currentGrid = grid;
 

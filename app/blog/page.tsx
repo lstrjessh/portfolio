@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { ArrowUpRight } from "lucide-react";
 import SiteHeader from "../SiteHeader";
 import HorizontalRuler from "../HorizontalRuler";
 import { posts } from "./posts";
@@ -30,12 +31,12 @@ export default function Blog() {
         <ol>{entries.map(post => <li key={post.slug}>
           <article>
             <span className="section-label">{post.category}</span>
-            <h3><Link href={`/blog/${post.slug}`}>{post.title}<span aria-hidden="true">↗</span></Link></h3>
+            <h3><Link href={`/blog/${post.slug}`}>{post.title}<span aria-hidden="true"><ArrowUpRight size={18} strokeWidth={1.6} /></span></Link></h3>
             <p>{post.summary}</p>
           </article>
         </li>)}</ol>
       </section>)}
     </div>
-    <footer><HorizontalRuler position="footer" /><Link href="/">← Portfolio</Link><a href="https://www.linkedin.com/in/lstrjessh/">LinkedIn ↗</a><span>© 2026 LESTER HEYRANA</span><Link href="/privacy">Privacy</Link></footer>
+    <footer><HorizontalRuler position="footer" /><Link href="/">← Portfolio</Link><a className="ext-link" href="https://www.linkedin.com/in/lstrjessh/">LinkedIn <ArrowUpRight size={12} strokeWidth={1.75} aria-hidden="true" /></a><span>© 2026 LESTER HEYRANA</span><Link href="/privacy">Privacy</Link></footer>
   </main>;
 }

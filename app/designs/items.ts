@@ -1,4 +1,5 @@
 export type DesignSpecs = {
+  rev: string;
   parts: number;
   envelope: string;
 };
@@ -33,7 +34,7 @@ export const designs: DesignItem[] = [
     image: "/scanner/default-view.webp?v=6",
     model: "/scanner/model.glb.gz?v=6",
     alt: "CAD model of the redesigned modular 3D time-of-flight scanner (v2)",
-    specs: { parts: 28, envelope: "250 × 132 × 262 mm" },
+    specs: { rev: "2.0", parts: 28, envelope: "250 × 132 × 262 mm" },
     versions: [
       {
         label: "v2",
@@ -41,7 +42,7 @@ export const designs: DesignItem[] = [
         model: "/scanner/model.glb.gz?v=6",
         alt: "CAD model of the redesigned modular 3D time-of-flight scanner (v2)",
         filename: "3d-scanner-v2.glb",
-        specs: { parts: 28, envelope: "250 × 132 × 262 mm" },
+        specs: { rev: "2.0", parts: 28, envelope: "250 × 132 × 262 mm" },
       },
       {
         label: "v1",
@@ -49,7 +50,7 @@ export const designs: DesignItem[] = [
         model: "/scanner/model-v1.glb.gz?v=3",
         alt: "CAD model of the original infrared 3D scanner (v1)",
         filename: "3d-scanner-v1.glb",
-        specs: { parts: 24, envelope: "120 × 262 × 260 mm" },
+        specs: { rev: "1.0", parts: 24, envelope: "120 × 262 × 260 mm" },
       },
     ],
   },
@@ -61,7 +62,7 @@ export const designs: DesignItem[] = [
     image: "/clamp-meter/default-view.webp?v=5",
     model: "/clamp-meter/model.glb.gz?v=5",
     alt: "CAD model of the handheld clamp meter assembly",
-    specs: { parts: 17, envelope: "273 × 126 × 45 mm" },
+    specs: { rev: "2.0", parts: 17, envelope: "273 × 126 × 45 mm" },
   },
   {
     slug: "spectrophotometer",
@@ -71,7 +72,7 @@ export const designs: DesignItem[] = [
     image: "/spectrophotometer/default-view.webp?v=6",
     model: "/spectrophotometer/model.glb.gz?v=6",
     alt: "CAD model of the portable spectrophotometer and its cuvette holder",
-    specs: { parts: 9, envelope: "195 × 89 × 64 mm" },
+    specs: { rev: "1.0", parts: 9, envelope: "195 × 89 × 64 mm" },
   },
   {
     slug: "model-house",
@@ -81,6 +82,6 @@ export const designs: DesignItem[] = [
     image: "/model-house/house-preview.webp?v=10",
     model: "/model-house/model.glb.gz?v=10",
     alt: "CAD model of a Georgia Villas house",
-    specs: { parts: 16, envelope: "2-story · 6 solar panels" },
+    specs: { rev: "1.0", parts: 16, envelope: "2-story · 6 solar panels" },
   },
 ];

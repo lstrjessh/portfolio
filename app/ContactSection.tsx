@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { ArrowUpRight, Check, Copy } from "lucide-react";
 
 const EMAIL = "lstrjessh@gmail.com";
 
@@ -62,14 +63,12 @@ export default function ContactSection() {
           >
             <span>{copied ? "Copied to clipboard" : "Copy address"}</span>
             <span className="plate-btn-mark" aria-hidden="true">
-              {copied
-                ? <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6 9 17l-5-5" /></svg>
-                : <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><rect x="9" y="9" width="13" height="13" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg>}
+              {copied ? <Check size={14} strokeWidth={2} /> : <Copy size={14} strokeWidth={1.6} />}
             </span>
           </button>
           <a className="plate-send" href={`mailto:${EMAIL}`}>
             <span>Send email</span>
-            <span className="plate-btn-mark" aria-hidden="true">↗</span>
+            <span className="plate-btn-mark" aria-hidden="true"><ArrowUpRight size={15} strokeWidth={2} /></span>
           </a>
         </div>
       </div>

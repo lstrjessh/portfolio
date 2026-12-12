@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { ArrowUpRight } from "lucide-react";
 import SiteHeader from "../../SiteHeader";
 import HorizontalRuler from "../../HorizontalRuler";
 import ProjectVisual from "../../ProjectVisual";
@@ -56,7 +57,7 @@ export default function Gakit() {
         <h1>GAKIT</h1>
         <p>A geohazard research platform bringing together flood modeling, weather data, and community observations.</p>
         <div className="gakit-context"><span>Lead developer</span><span>Internally funded research · MSU-IIT</span></div>
-        <div className="gakit-links"><a href="https://project-gakit-client-2026-three.vercel.app/" target="_blank" rel="noopener noreferrer">Live platform ↗<span className="sr-only"> (opens in a new tab)</span></a><Link href="/blog/working-on-gakit">Project notes ↗</Link></div>
+        <div className="gakit-links"><a className="ext-link" href="https://project-gakit-client-2026-three.vercel.app/" target="_blank" rel="noopener noreferrer">Live platform <ArrowUpRight size={14} strokeWidth={1.75} aria-hidden="true" /><span className="sr-only"> (opens in a new tab)</span></a><Link className="ext-link" href="/blog/working-on-gakit">Project notes <ArrowUpRight size={14} strokeWidth={1.75} aria-hidden="true" /></Link></div>
       </div><ProjectVisual id="01" /></div>
     </section>
     <nav className="gakit-nav" aria-label="GAKIT subprojects">
@@ -69,6 +70,6 @@ export default function Gakit() {
         <div className="system-flow" aria-label={`${system.title} workflow`}><ol>{system.stages.map(stage => <li key={stage}><span className="flow-node" aria-hidden="true"/>{stage}</li>)}</ol></div>
       </section>)}
     </div>
-    <footer><HorizontalRuler position="footer" /><Link href="/#work">← All projects</Link><Link href="/blog/working-on-gakit">GAKIT notes ↗</Link><span>© 2026 LESTER HEYRANA</span><Link href="/privacy">Privacy</Link></footer>
+    <footer><HorizontalRuler position="footer" /><Link href="/#work">← All projects</Link><Link className="ext-link" href="/blog/working-on-gakit">GAKIT notes <ArrowUpRight size={12} strokeWidth={1.75} aria-hidden="true" /></Link><span>© 2026 LESTER HEYRANA</span><Link href="/privacy">Privacy</Link></footer>
   </main>;
 }
