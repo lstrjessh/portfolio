@@ -169,7 +169,7 @@ export async function buildGlbFromManifest({
       const compacted = new Uint32Array(item.indices);
       const [remap, count] = MeshoptSimplifier.compactMesh(compacted);
       const geom = compactAttributes(item.positions, item.normals, compacted, remap, count);
-      const { key, material } = getMaterialSpec(name, item.rgb, isCots);
+      const { key, material } = getMaterialSpec(item.sourceName ?? name, item.rgb, item.isCots ?? isCots);
       if (!byMat.has(key)) byMat.set(key, { material, geoms: [] });
       byMat.get(key).geoms.push(geom);
     }
@@ -196,9 +196,14 @@ export async function buildGlbFromManifest({
 
   const excluded = new Set(exclude);
   const missing = [];
+  const groupedBuckets = new Map();
+  const orderedOps = [];
+
   for (const comp of manifest.components) {
     if (excluded.has(comp.name)) continue;
     const rawMeshes = comp.meshes.map(m => ({
+      sourceName: comp.name,
+      isCots: comp.isCots,
       rgb: m.rgb,
       positions: readSlice(bin, m.posOffset, m.posLength, Float32Array),
       normals: readSlice(bin, m.nrmOffset, m.nrmLength, Float32Array),
@@ -209,7 +214,7 @@ export async function buildGlbFromManifest({
       const split = splitComponent(comp, rawMeshes);
       if (split) {
         for (const sub of split) {
-          addGroup(sub.name, sub.label, sub.explode, sub.meshes, comp.isCots);
+          orderedOps.push(() => addGroup(sub.name, sub.label, sub.explode, sub.meshes, comp.isCots));
         }
         continue;
       }
@@ -218,11 +223,28 @@ export async function buildGlbFromManifest({
     const spec = componentSpecs[comp.name];
     if (!spec) {
       missing.push(comp.name);
-      addGroup(comp.name, comp.name.replace(/^\d+[A-Z]?_/, '').replace(/_/g, ' '), [0, 0, 0], rawMeshes, comp.isCots);
+      orderedOps.push(() => addGroup(comp.name, comp.name.replace(/^\d+[A-Z]?_/, '').replace(/_/g, ' '), [0, 0, 0], rawMeshes, comp.isCots));
+    } else if (spec.group) {
+      if (!groupedBuckets.has(spec.group)) {
+        const bucket = {
+          name: spec.group,
+          label: spec.label,
+          explode: spec.explode,
+          isCots: comp.isCots,
+          meshes: [],
+        };
+        groupedBuckets.set(spec.group, bucket);
+        orderedOps.push(() => addGroup(bucket.name, bucket.label, bucket.explode, bucket.meshes, bucket.isCots));
+      }
+      const bucket = groupedBuckets.get(spec.group);
+      if (spec.label && !bucket.label) bucket.label = spec.label;
+      if (spec.explode && !bucket.explode) bucket.explode = spec.explode;
+      bucket.meshes.push(...rawMeshes);
     } else {
-      addGroup(comp.name, spec.label, spec.explode, rawMeshes, comp.isCots);
+      orderedOps.push(() => addGroup(comp.name, spec.label, spec.explode, rawMeshes, comp.isCots));
     }
   }
+  for (const op of orderedOps) op();
 
   if (missing.length) {
     console.warn('Unmapped components:', missing);

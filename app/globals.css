@@ -313,6 +313,24 @@ p{text-wrap:pretty}
 @keyframes house-bus{0%,28%{stroke-dashoffset:1;opacity:0}38%{opacity:.85}68%,84%{stroke-dashoffset:0;opacity:.85}94%,100%{stroke-dashoffset:0;opacity:0}}
 @keyframes house-hub{0%,45%,94%,100%{opacity:.25}62%,84%{opacity:1}}
 @media(prefers-reduced-motion:reduce){.house-animation .house-motion{animation:none}.house-animation .house-bus{stroke-dashoffset:0;opacity:.55}.house-animation .house-pv{opacity:.18}.house-animation .house-rays{opacity:.45}.house-animation .house-node-1,.house-animation .house-node-2,.house-animation .house-node-3,.house-animation .house-hub{opacity:.75}}
+.smartbin-animation{--smartbin-play-state:paused}
+.smartbin-animation .smartbin-motion{animation:5.6s ease-in-out infinite;animation-play-state:var(--smartbin-play-state)}
+.smartbin-arm-l{animation-name:smartbin-arm-l}
+.smartbin-arm-r{animation-name:smartbin-arm-r}
+.smartbin-seal{animation-name:smartbin-seal;opacity:0}
+.smartbin-seal-dot{animation-name:smartbin-seal;opacity:0}
+.smartbin-bag-neck{animation-name:smartbin-bag-neck;transform-origin:105px 91px}
+.smartbin-liner{animation-name:smartbin-liner;transform-origin:308px 68px;opacity:.35}
+.smartbin-vac{animation-name:smartbin-vac;opacity:.15}
+.smartbin-fan{animation-name:smartbin-fan;opacity:.3}
+@keyframes smartbin-arm-l{0%,10%,82%,100%{transform:translateX(0)}30%,54%{transform:translateX(26px)}}
+@keyframes smartbin-arm-r{0%,10%,82%,100%{transform:translateX(0)}30%,54%{transform:translateX(-26px)}}
+@keyframes smartbin-seal{0%,29%,55%,100%{opacity:0}36%,48%{opacity:1}}
+@keyframes smartbin-bag-neck{0%,10%,82%,100%{transform:scaleX(1)}30%,54%{transform:scaleX(.58)}}
+@keyframes smartbin-liner{0%,44%{transform:scale(.55,.45);opacity:.28}70%,88%{transform:scale(1,1);opacity:.82}100%{transform:scale(.55,.45);opacity:.28}}
+@keyframes smartbin-vac{0%,42%,90%,100%{transform:translateY(-3px);opacity:.12}56%,78%{transform:translateY(3px);opacity:.8}}
+@keyframes smartbin-fan{0%,42%,92%,100%{opacity:.28}54%,82%{opacity:.95}}
+@media(prefers-reduced-motion:reduce){.smartbin-animation .smartbin-motion{animation:none}.smartbin-animation .smartbin-seal,.smartbin-animation .smartbin-seal-dot{opacity:.65}.smartbin-animation .smartbin-liner{opacity:.7}.smartbin-animation .smartbin-vac,.smartbin-animation .smartbin-fan{opacity:.6}}
 .designs-page a:focus-visible{outline:2px solid var(--accent);outline-offset:5px}
 .designs-page footer{border-top:1px solid var(--line);padding:22px 6%;flex-shrink:0}
 

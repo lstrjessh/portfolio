@@ -75,6 +75,16 @@ export const designs: DesignItem[] = [
     specs: { rev: "1.0", parts: 9, envelope: "195 × 89 × 64 mm" },
   },
   {
+    slug: "smartbin",
+    title: "Auto-Sealing SmartBin",
+    category: "MECHATRONIC ASSEMBLY",
+    description: "A rolling motorized bin with dual ToF sensors that heat-seals full liners and vacuum-loads a fresh bag.",
+    image: "/smartbin/default-view.webp?v=1",
+    model: "/smartbin/model.glb.gz?v=1",
+    alt: "CAD model of the auto-sealing rolling SmartBin assembly",
+    specs: { rev: "1.0", parts: 18, envelope: "600 × 667 × 1138 mm" },
+  },
+  {
     slug: "model-house",
     title: "Model House",
     category: "ARCHITECTURAL MODEL",

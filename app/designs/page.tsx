@@ -8,6 +8,7 @@ import DesignCard from "../DesignCard";
 import ScanningAnimation from "../ScanningAnimation";
 import ClampMeterAnimation from "../ClampMeterAnimation";
 import SpectrophotometerAnimation from "../SpectrophotometerAnimation";
+import SmartBinAnimation from "../SmartBinAnimation";
 import ModelHouseAnimation from "../ModelHouseAnimation";
 
 export const metadata: Metadata = {
@@ -19,6 +20,7 @@ function DesignDiagram({ slug }: { slug: string }) {
   if (slug === "3d-scanner") return <ScanningAnimation />;
   if (slug === "clamp-meter") return <ClampMeterAnimation />;
   if (slug === "spectrophotometer") return <SpectrophotometerAnimation />;
+  if (slug === "smartbin") return <SmartBinAnimation />;
   if (slug === "model-house") return <ModelHouseAnimation />;
   return null;
 }

@@ -25,6 +25,7 @@ DESIGNS = [
     ('3D Scanner', 'scanner'),
     ('Handheld Clamp Meter', 'clamp-meter'),
     ('Portable Spectrophotometer', 'spectrophotometer'),
+    ('Auto-Sealing SmartBin', 'smartbin'),
     ('Model House', 'model-house'),
 ]
 

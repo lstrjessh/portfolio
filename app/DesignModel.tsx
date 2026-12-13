@@ -254,7 +254,7 @@ export default function DesignModel({ src, label, filename, title, fullscreen, o
       const key = new THREE.DirectionalLight(0xedf6f0, 3.4); key.position.set(-1, 2, 1); scene.add(key);
       const rim = new THREE.DirectionalLight(0xa9d3c9, 2.2); rim.position.set(1, 1, -1); scene.add(rim);
 
-      const camera = new THREE.PerspectiveCamera(38, 1, 0.001, 50);
+      const camera = new THREE.PerspectiveCamera(38, 1, 0.001, 80);
       const canvas = renderer.domElement;
       controls = new OrbitControls(camera, canvas);
       // Demand-driven inertial damping: buttery-smooth CAD orbit & screen-space pan at native display Hz, 0% CPU when settled.
@@ -865,9 +865,9 @@ export default function DesignModel({ src, label, filename, title, fullscreen, o
           setCanExplode(parts.length > 0);
 
           type KinSpin = { object: THREE.Object3D; basePos: THREE.Vector3; baseQuat: THREE.Quaternion; pivotLocal: THREE.Vector3; axisLocal: THREE.Vector3 };
-          type KinSlide = { object: THREE.Object3D; basePos: THREE.Vector3; axisLocal: THREE.Vector3; sideLocal: THREE.Vector3; invScale: number };
+          type KinSlide = { object: THREE.Object3D; basePos: THREE.Vector3; axisLocal: THREE.Vector3; sideLocal: THREE.Vector3; rightLocal: THREE.Vector3; invScale: number };
 
-          const makeSpin = (object: THREE.Object3D, pivotWorld: THREE.Vector3): KinSpin | null => {
+          const makeSpin = (object: THREE.Object3D, pivotWorld: THREE.Vector3, axisWorld = new THREE.Vector3(0, 1, 0)): KinSpin | null => {
             const parent = object.parent;
             if (!parent) return null;
             parent.updateMatrixWorld(true);
@@ -877,7 +877,7 @@ export default function DesignModel({ src, label, filename, title, fullscreen, o
               basePos: object.position.clone(),
               baseQuat: object.quaternion.clone(),
               pivotLocal: pivotWorld.clone().applyMatrix4(inv),
-              axisLocal: new THREE.Vector3(0, 1, 0).transformDirection(inv).normalize(),
+              axisLocal: axisWorld.clone().transformDirection(inv).normalize(),
             };
           };
 
@@ -893,6 +893,7 @@ export default function DesignModel({ src, label, filename, title, fullscreen, o
               basePos: object.position.clone(),
               axisLocal: new THREE.Vector3(0, 1, 0).transformDirection(inv).normalize(),
               sideLocal: new THREE.Vector3(0, 0, 1).transformDirection(inv).normalize(),
+              rightLocal: new THREE.Vector3(1, 0, 0).transformDirection(inv).normalize(),
               invScale: 1 / (worldScale.y || 1),
             };
           };
@@ -964,6 +965,43 @@ export default function DesignModel({ src, label, filename, title, fullscreen, o
               resetKinematics = () => {
                 cap.object.position.copy(cap.basePos);
                 cuvette.object.position.copy(cuvette.basePos);
+              };
+            }
+          } else if (
+            labeledObjects.has("Motorized top lid") &&
+            labeledObjects.has("Left sealer arm (heater)") &&
+            labeledObjects.has("Right sealer arm (anvil)")
+          ) {
+            const lidObj = labeledObjects.get("Motorized top lid")![0];
+            const lidBox = new THREE.Box3().setFromObject(lidObj);
+            const lidCenter = lidBox.getCenter(new THREE.Vector3());
+            // Rear external hinge pin sits 11 mm above clevis bottom and 8 mm forward of clevis rear face.
+            const lidPivot = new THREE.Vector3(lidCenter.x, lidBox.min.y + 0.011, lidBox.max.z - 0.008);
+            const hingeAxis = new THREE.Vector3(1, 0, 0);
+            const lidSpins = [lidObj, ...findAll("Fill-level VL53L1X ToF sensor")]
+              .map(o => makeSpin(o, lidPivot, hingeAxis))
+              .filter((x): x is KinSpin => Boolean(x));
+            const armL = makeSlide(labeledObjects.get("Left sealer arm (heater)")![0]);
+            const armR = makeSlide(labeledObjects.get("Right sealer arm (anvil)")![0]);
+            if (lidSpins.length && armL && armR) {
+              const smooth = (t: number) => (t <= 0 ? 0 : t >= 1 ? 1 : (1 - Math.cos(t * Math.PI)) / 2);
+              const maxLidAngle = 1.08;
+              const armStroke = 0.211;
+              applyKinematics = (sec: number) => {
+                const p = (sec % 6.4) / 6.4;
+                const lidOpen = p < 0.16 ? smooth(p / 0.16) : p < 0.72 ? 1 : p < 0.90 ? 1 - smooth((p - 0.72) / 0.18) : 0;
+                const sealClose = p < 0.18 ? 0 : p < 0.38 ? smooth((p - 0.18) / 0.20) : p < 0.50 ? 1 : p < 0.70 ? 1 - smooth((p - 0.50) / 0.20) : 0;
+                for (const s of lidSpins) applySpin(s, lidOpen * maxLidAngle);
+                armL.object.position.copy(armL.basePos).addScaledVector(armL.rightLocal, sealClose * armStroke * armL.invScale);
+                armR.object.position.copy(armR.basePos).addScaledVector(armR.rightLocal, -sealClose * armStroke * armR.invScale);
+              };
+              resetKinematics = () => {
+                for (const s of lidSpins) {
+                  s.object.position.copy(s.basePos);
+                  s.object.quaternion.copy(s.baseQuat);
+                }
+                armL.object.position.copy(armL.basePos);
+                armR.object.position.copy(armR.basePos);
               };
             }
           }

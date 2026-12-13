@@ -141,7 +141,7 @@ def compute_face_normals(face, tri, tot_trsf, positions: np.ndarray, indices: np
     return smooth.astype(np.float32)
 
 
-def export_step(step_path: Path, out_dir: Path, lin_defl: float, ang_defl: float, cots_lin_defl: float, cots_ang_defl: float):
+def export_step(step_path: Path, out_dir: Path, lin_defl: float, ang_defl: float, cots_lin_defl: float, cots_ang_defl: float, group_depth: int = 1):
     t0 = time.time()
     out_dir.mkdir(parents=True, exist_ok=True)
     print(f"Reading XCAF STEP: {step_path} ...", flush=True)
@@ -179,7 +179,8 @@ def export_step(step_path: Path, out_dir: Path, lin_defl: float, ang_defl: float
         node = exp.Current()
         if not node.IsAssembly:
             depth = exp.CurrentDepth()
-            top_node = exp.Current(1) if depth >= 1 else node
+            pick_depth = min(depth, group_depth)
+            top_node = exp.Current(pick_depth) if pick_depth >= 1 else node
             top_key = label_entry(top_node.Label)
             if top_key not in comp_meta:
                 inst_name = label_name(top_node.Label)
@@ -363,8 +364,9 @@ def main():
     parser.add_argument("--ang-defl", type=float, default=0.20, help="Angular deflection for printed parts (rad)")
     parser.add_argument("--cots-lin-defl", type=float, default=0.16, help="Linear deflection for COTS assemblies (mm)")
     parser.add_argument("--cots-ang-defl", type=float, default=0.28, help="Angular deflection for COTS assemblies (rad)")
+    parser.add_argument("--depth", type=int, default=1, help="Assembly depth at which components are grouped (default: 1)")
     args = parser.parse_args()
-    export_step(args.input, args.output, args.lin_defl, args.ang_defl, args.cots_lin_defl, args.cots_ang_defl)
+    export_step(args.input, args.output, args.lin_defl, args.ang_defl, args.cots_lin_defl, args.cots_ang_defl, args.depth)
 
 
 if __name__ == "__main__":
