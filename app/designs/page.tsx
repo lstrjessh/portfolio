@@ -9,6 +9,7 @@ import ScanningAnimation from "../ScanningAnimation";
 import ClampMeterAnimation from "../ClampMeterAnimation";
 import SpectrophotometerAnimation from "../SpectrophotometerAnimation";
 import SmartBinAnimation from "../SmartBinAnimation";
+import GeoSafeNodeAnimation from "../GeoSafeNodeAnimation";
 import ModelHouseAnimation from "../ModelHouseAnimation";
 
 export const metadata: Metadata = {
@@ -21,6 +22,7 @@ function DesignDiagram({ slug }: { slug: string }) {
   if (slug === "clamp-meter") return <ClampMeterAnimation />;
   if (slug === "spectrophotometer") return <SpectrophotometerAnimation />;
   if (slug === "smartbin") return <SmartBinAnimation />;
+  if (slug === "geosafe-node") return <GeoSafeNodeAnimation />;
   if (slug === "model-house") return <ModelHouseAnimation />;
   return null;
 }

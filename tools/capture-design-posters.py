@@ -26,6 +26,7 @@ DESIGNS = [
     ('Handheld Clamp Meter', 'clamp-meter'),
     ('Portable Spectrophotometer', 'spectrophotometer'),
     ('Auto-Sealing SmartBin', 'smartbin'),
+    ('GeoSafe Monitoring Node', 'geosafe-node'),
     ('Model House', 'model-house'),
 ]
 

@@ -5,6 +5,13 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { fetchDecompressedGlb } from "./glbFetch";
 import { acquireInitSlot, getSharedLoader, getSharedRoomTemplate } from "./sharedThree";
+import {
+  createGeoSafeSimFx,
+  createScannerSimFx,
+  createSmartBinSimFx,
+  createSpectroSimFx,
+  type SimFxHandle,
+} from "./designSimFx";
 
 type ViewPreset = "iso" | "front" | "top" | "side";
 
@@ -138,6 +145,7 @@ export default function DesignModel({ src, label, filename, title, fullscreen, o
   const toggleSimulate = useRef<(() => void) | null>(null);
   const toggleWireframe = useRef<(() => void) | null>(null);
   const fullscreenRef = useRef(fullscreen);
+  const pendingRunRef = useRef(false);
   const latestTargetRef = useRef({ src, label });
   const callbacksRef = useRef({ onReady, onError });
 
@@ -158,9 +166,24 @@ export default function DesignModel({ src, label, filename, title, fullscreen, o
 
   useEffect(() => {
     fullscreenRef.current = fullscreen;
-    const frame = requestAnimationFrame(() => engineRef.current?.syncFullscreen());
+    const frame = requestAnimationFrame(() => {
+      engineRef.current?.syncFullscreen();
+      if (fullscreen && pendingRunRef.current) {
+        pendingRunRef.current = false;
+        toggleSimulate.current?.();
+      }
+    });
     return () => cancelAnimationFrame(frame);
   }, [fullscreen]);
+
+  const handleRunClick = useCallback(() => {
+    if (!fullscreen && !simulating) {
+      pendingRunRef.current = true;
+      onToggleFullscreen();
+      return;
+    }
+    toggleSimulate.current?.();
+  }, [fullscreen, onToggleFullscreen, simulating]);
 
   const downloadModel = useCallback(async () => {
     if (downloading) return;
@@ -195,6 +218,18 @@ export default function DesignModel({ src, label, filename, title, fullscreen, o
     let modelController: AbortController | null = null;
     let currentRoot: THREE.Object3D | null = null;
     let currentGrid: THREE.Mesh | null = null;
+    let currentSimFx: SimFxHandle | null = null;
+    let simFramingMeshes: { mesh: THREE.Mesh; corners: THREE.Vector3[] }[] = [];
+    let camTween: {
+      start: number;
+      duration: number;
+      fromPos: THREE.Vector3;
+      toPos: THREE.Vector3;
+      fromTarget: THREE.Vector3;
+      toTarget: THREE.Vector3;
+      endMin: number;
+      endMax: number;
+    } | null = null;
 
     let animation = 0;
     let simFrame = 0;
@@ -445,6 +480,7 @@ export default function DesignModel({ src, label, filename, title, fullscreen, o
       canvas.addEventListener("pointerenter", () => { cachedCanvasRect = canvas.getBoundingClientRect(); }, eventOptions);
       canvas.addEventListener("pointerdown", event => {
         inViewport = true;
+        camTween = null;
         cancelAnimationFrame(hoverFrame);
         activePointers.add(event.pointerId);
         down = activePointers.size === 1 && event.button === 0 ? { x: event.clientX, y: event.clientY, id: event.pointerId } : null;
@@ -502,13 +538,18 @@ export default function DesignModel({ src, label, filename, title, fullscreen, o
       const projection = new THREE.Matrix4();
       const viewProj = new THREE.Matrix4();
 
-      const computeFit = (isExpanded: boolean, preset: ViewPreset = currentPreset) => {
+      const computeFit = (isExpanded: boolean, preset: ViewPreset = currentPreset, includeSimFraming = isSimulating) => {
         if (!currentRoot) return { center: new THREE.Vector3(), position: new THREE.Vector3(0, 0, 1), minDistance: 0.1, maxDistance: 10 };
         direction.set(...VIEW_DIRECTIONS[preset]).normalize();
         right.crossVectors(camera.up, direction).normalize();
         up.crossVectors(direction, right).normalize();
         currentRoot.updateMatrixWorld(true);
         boundsBox.setFromObject(currentRoot);
+        const extraFraming = includeSimFraming && currentSimFx?.framingGroup ? simFramingMeshes : [];
+        if (includeSimFraming && currentSimFx?.framingGroup) {
+          currentSimFx.framingGroup.updateMatrixWorld(true);
+          boundsBox.union(new THREE.Box3().setFromObject(currentSimFx.framingGroup));
+        }
         const center = boundsBox.getCenter(new THREE.Vector3());
         boundsBox.getSize(scratchSize);
         const length = Math.max(scratchSize.x, scratchSize.y, scratchSize.z);
@@ -523,11 +564,12 @@ export default function DesignModel({ src, label, filename, title, fullscreen, o
         const savedQuat = camera.quaternion.clone();
         camera.position.copy(center).addScaledVector(direction, distance);
         camera.lookAt(center);
+        const allFraming = extraFraming.length ? [...framingMeshes, ...extraFraming] : framingMeshes;
         for (let iteration = 0; iteration < 4; iteration++) {
           camera.updateMatrixWorld(true);
           viewProj.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
           let left = Infinity, rightEdge = -Infinity, bottom = Infinity, top = -Infinity;
-          for (const { mesh, corners } of framingMeshes) {
+          for (const { mesh, corners } of allFraming) {
             projection.multiplyMatrices(viewProj, mesh.matrixWorld);
             for (const corner of corners) {
               projected.copy(corner).applyMatrix4(projection);
@@ -577,17 +619,24 @@ export default function DesignModel({ src, label, filename, title, fullscreen, o
         else render();
       };
 
-      const stopSimulation = (restoreRest = true) => {
+      const stopSimulation = (restoreRest = true, refitOnStop = false) => {
         if (!isSimulating) return;
         isSimulating = false;
+        camTween = null;
         cancelAnimationFrame(simFrame);
         simFrame = 0;
         simLast = 0;
         setSimulating(false);
+        const hadExtraFraming = Boolean(currentSimFx?.framingGroup);
+        currentSimFx?.setActive(false);
         if (restoreRest && resetKinematics) {
           resetKinematics();
           updatePickBounds();
-          render();
+          if (refitOnStop && hadExtraFraming) {
+            animateCameraTo(currentPreset);
+          } else {
+            render();
+          }
         }
         if (dampingActive) startDampingLoop();
       };
@@ -606,15 +655,55 @@ export default function DesignModel({ src, label, filename, title, fullscreen, o
           fit(false, currentPreset);
         }
         isSimulating = true;
+        simElapsed = 0;
         simLast = performance.now();
         setSimulating(true);
+        currentSimFx?.setActive(true);
+        applyKinematics(0);
+        if (currentSimFx?.framingGroup && controls) {
+          const endFit = computeFit(false, currentPreset, true);
+          const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+          if (reduced) {
+            controls.minDistance = endFit.minDistance;
+            controls.maxDistance = endFit.maxDistance;
+            snapControlsTo(endFit.position, endFit.center);
+          } else {
+            controls.minDistance = Math.min(controls.minDistance, endFit.minDistance);
+            controls.maxDistance = Math.max(controls.maxDistance, endFit.maxDistance);
+            camTween = {
+              start: simLast,
+              duration: 380,
+              fromPos: camera.position.clone(),
+              toPos: endFit.position,
+              fromTarget: controls.target.clone(),
+              toTarget: endFit.center,
+              endMin: endFit.minDistance,
+              endMax: endFit.maxDistance,
+            };
+          }
+        }
+        const tweenPos = new THREE.Vector3();
+        const tweenTarget = new THREE.Vector3();
         const stepSim = (now: number) => {
           if (disposed || !isSimulating) return;
           const dt = Math.min((now - simLast) / 1000, 0.05);
           simLast = now;
           if (isActiveView()) {
             simElapsed += dt;
-            if (dampingActive) stepControlsDamping(dt);
+            if (camTween && controls) {
+              const t = Math.min((now - camTween.start) / camTween.duration, 1);
+              const ease = (1 - Math.cos(t * Math.PI)) / 2;
+              tweenPos.lerpVectors(camTween.fromPos, camTween.toPos, ease);
+              tweenTarget.lerpVectors(camTween.fromTarget, camTween.toTarget, ease);
+              snapControlsTo(tweenPos, tweenTarget);
+              if (t >= 1) {
+                controls.minDistance = camTween.endMin;
+                controls.maxDistance = camTween.endMax;
+                camTween = null;
+              }
+            } else if (dampingActive) {
+              stepControlsDamping(dt);
+            }
             applyKinematics?.(simElapsed);
             drawNow();
           }
@@ -668,7 +757,7 @@ export default function DesignModel({ src, label, filename, title, fullscreen, o
       setCameraPreset.current = (preset: ViewPreset) => animateCameraTo(preset);
       toggleWireframe.current = () => applyWireframe(!isWireframe);
       toggleSimulate.current = () => {
-        if (isSimulating) stopSimulation(true);
+        if (isSimulating) stopSimulation(true, true);
         else startSimulation();
       };
       toggleAssembly.current = () => {
@@ -731,6 +820,7 @@ export default function DesignModel({ src, label, filename, title, fullscreen, o
           currentGrid.material.uniforms.uOpacity.value = fullscreenRef.current ? 0.72 : 0.58;
         }
         if (!fullscreenRef.current && isWireframe) applyWireframe(false);
+        if (!fullscreenRef.current && isSimulating) stopSimulation(true, false);
         const previousAspect = camera.aspect;
         renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
         renderer.setSize(width, height);
@@ -772,6 +862,13 @@ export default function DesignModel({ src, label, filename, title, fullscreen, o
           disposeObjectTree(currentGrid);
           currentGrid = null;
         }
+        if (currentSimFx && scene) {
+          scene.remove(currentSimFx.group);
+          currentSimFx.dispose();
+          currentSimFx = null;
+        }
+        simFramingMeshes = [];
+        camTween = null;
         parts = [];
         componentObjects = new Set();
         pickables = [];
@@ -819,7 +916,14 @@ export default function DesignModel({ src, label, filename, title, fullscreen, o
           const baseCenter = baseBox.getCenter(new THREE.Vector3());
           const baseSpan = Math.max(baseSize.x, baseSize.z, baseSize.y * 0.7);
           const grid = createInfiniteCadGrid(baseSpan, fullscreenRef.current ? 0.72 : 0.58);
-          grid.position.set(baseCenter.x, baseBox.min.y - 0.0004, baseCenter.z);
+          const customGround =
+            typeof currentRoot.userData.groundY === "number"
+              ? currentRoot.userData.groundY
+              : typeof currentRoot.children[0]?.userData?.groundY === "number"
+                ? (currentRoot.children[0].userData.groundY as number)
+                : null;
+          const groundY = customGround !== null ? baseBox.min.y + customGround : baseBox.min.y - 0.0004;
+          grid.position.set(baseCenter.x, groundY, baseCenter.z);
           scene.add(grid);
           currentGrid = grid;
 
@@ -907,12 +1011,33 @@ export default function DesignModel({ src, label, filename, title, fullscreen, o
             s.object.position.copy(s.basePos).sub(s.pivotLocal).applyQuaternion(spinQ).add(s.pivotLocal);
           };
 
+          const attachSimFx = (fx: SimFxHandle) => {
+            currentSimFx = fx;
+            scene?.add(fx.group);
+            if (fx.framingGroup) {
+              fx.framingGroup.updateMatrixWorld(true);
+              fx.framingGroup.traverse(obj => {
+                if (!(obj instanceof THREE.Mesh)) return;
+                obj.geometry.computeBoundingBox();
+                const b = obj.geometry.boundingBox;
+                if (!b) return;
+                simFramingMeshes.push({
+                  mesh: obj,
+                  corners: Array.from({ length: 8 }, (_, i) => new THREE.Vector3(i & 1 ? b.max.x : b.min.x, i & 2 ? b.max.y : b.min.y, i & 4 ? b.max.z : b.min.z)),
+                });
+              });
+            }
+          };
+
           const platter = labeledObjects.get("Turntable platter")?.[0];
           const screw = labeledObjects.get("T8 lead screw")?.[0];
           if (platter && screw) {
             const platterPivot = worldCenterOf(platter);
             const screwPivot = worldCenterOf(screw);
             const isV2 = labeledObjects.has("Z-axis carriage");
+            const sampleObj = findAll("Sample object")[0];
+            const sensorObj = findAll("VL53L1X ToF sensor", "Infrared distance sensor")[0] ?? findAll("Z-axis carriage", "Carriage")[0];
+            const consoleObj = findAll("Console bezel", "Controller PCB (ESP32 + TMC2208)", "Arduino Uno")[0];
             const platterSpins = [platter, ...findAll("Sample object")].map(o => makeSpin(o, platterPivot)).filter((x): x is KinSpin => Boolean(x));
             const screwSpins = [screw, ...findAll("Flexible shaft coupler", "Coupling")].map(o => makeSpin(o, screwPivot)).filter((x): x is KinSpin => Boolean(x));
             const carriageSlides = findAll(
@@ -926,18 +1051,35 @@ export default function DesignModel({ src, label, filename, title, fullscreen, o
               "Linear bearing",
             ).map(makeSlide).filter((x): x is KinSlide => Boolean(x));
 
+            const scannerFx = sensorObj
+              ? createScannerSimFx({ platter, sensor: sensorObj, consoleObj, sampleObj, baseBox, platterPivot })
+              : null;
+            if (scannerFx) attachSimFx(scannerFx);
+
             const zMin = isV2 ? -0.046 : 0;
             const zMax = isV2 ? 0.068 : 0.082;
+            const smooth = (t: number) => (t <= 0 ? 0 : t >= 1 ? 1 : (1 - Math.cos(t * Math.PI)) / 2);
+            const cycleSec = 7.6;
             applyKinematics = (sec: number) => {
-              const turntableAngle = sec * 1.45;
-              const wave = (1 - Math.cos((sec / 6.4) * Math.PI * 2)) / 2;
-              const zMeters = zMin + (zMax - zMin) * wave;
+              const turntableAngle = sec * 1.85;
+              const p = (sec % cycleSec) / cycleSec;
+              const scanning = p < 0.72;
+              const complete = p >= 0.72 && p < 0.88;
+              const scanProgress = scanning ? p / 0.72 : complete ? 1 : 0;
+              const zFrac = scanning ? p / 0.72 : complete ? 1 : 1 - smooth((p - 0.88) / 0.12);
+              const zMeters = zMin + (zMax - zMin) * zFrac;
               const screwAngle = (zMeters / 0.008) * Math.PI * 2;
               for (const s of platterSpins) applySpin(s, turntableAngle);
               for (const s of screwSpins) applySpin(s, screwAngle);
               for (const sl of carriageSlides) {
                 sl.object.position.copy(sl.basePos).addScaledVector(sl.axisLocal, zMeters * sl.invScale);
               }
+              scannerFx?.update(sec, {
+                turntableAngle,
+                scanProgress,
+                scanning: scanning ? 1 : 0,
+                complete: complete ? 1 : 0,
+              });
             };
             resetKinematics = () => {
               for (const s of [...platterSpins, ...screwSpins]) {
@@ -948,19 +1090,23 @@ export default function DesignModel({ src, label, filename, title, fullscreen, o
             };
           } else if (labeledObjects.has("Sample cap") && labeledObjects.has("Sample cuvette")) {
             const cap = makeSlide(labeledObjects.get("Sample cap")![0]);
-            const cuvette = makeSlide(labeledObjects.get("Sample cuvette")![0]);
+            const cuvetteObj = labeledObjects.get("Sample cuvette")![0];
+            const cuvette = makeSlide(cuvetteObj);
             if (cap && cuvette) {
+              const spectroFx = createSpectroSimFx({ cuvette: cuvetteObj, baseBox });
+              attachSimFx(spectroFx);
               const smooth = (t: number) => (t <= 0 ? 0 : t >= 1 ? 1 : (1 - Math.cos(t * Math.PI)) / 2);
               applyKinematics = (sec: number) => {
-                const p = (sec % 4.8) / 4.8;
-                const capLift = p < 0.2 ? smooth(p / 0.2) : p < 0.8 ? 1 : 1 - smooth((p - 0.8) / 0.2);
-                const capSlide = p < 0.14 ? 0 : p < 0.28 ? smooth((p - 0.14) / 0.14) : p < 0.72 ? 1 : p < 0.86 ? 1 - smooth((p - 0.72) / 0.14) : 0;
-                const cuvLift = p < 0.26 ? 0 : p < 0.48 ? smooth((p - 0.26) / 0.22) : p < 0.56 ? 1 : p < 0.76 ? 1 - smooth((p - 0.56) / 0.2) : 0;
+                const p = (sec % 5.4) / 5.4;
+                const capLift = p < 0.18 ? smooth(p / 0.18) : p < 0.74 ? 1 : 1 - smooth((p - 0.74) / 0.14);
+                const capSlide = p < 0.12 ? 0 : p < 0.24 ? smooth((p - 0.12) / 0.12) : p < 0.68 ? 1 : p < 0.78 ? 1 - smooth((p - 0.68) / 0.1) : 0;
+                const cuvLift = p < 0.22 ? 0 : p < 0.42 ? smooth((p - 0.22) / 0.2) : p < 0.50 ? 1 : p < 0.68 ? 1 - smooth((p - 0.50) / 0.18) : 0;
                 cap.object.position.copy(cap.basePos)
                   .addScaledVector(cap.axisLocal, capLift * 0.028 * cap.invScale)
                   .addScaledVector(cap.sideLocal, capSlide * 0.022 * cap.invScale);
                 cuvette.object.position.copy(cuvette.basePos)
                   .addScaledVector(cuvette.axisLocal, cuvLift * 0.036 * cuvette.invScale);
+                spectroFx.update(sec, { cycleP: p, cuvLift });
               };
               resetKinematics = () => {
                 cap.object.position.copy(cap.basePos);
@@ -981,19 +1127,29 @@ export default function DesignModel({ src, label, filename, title, fullscreen, o
             const lidSpins = [lidObj, ...findAll("Fill-level VL53L1X ToF sensor")]
               .map(o => makeSpin(o, lidPivot, hingeAxis))
               .filter((x): x is KinSpin => Boolean(x));
-            const armL = makeSlide(labeledObjects.get("Left sealer arm (heater)")![0]);
-            const armR = makeSlide(labeledObjects.get("Right sealer arm (anvil)")![0]);
+            const armLObj = labeledObjects.get("Left sealer arm (heater)")![0];
+            const armRObj = labeledObjects.get("Right sealer arm (anvil)")![0];
+            const armL = makeSlide(armLObj);
+            const armR = makeSlide(armRObj);
             if (lidSpins.length && armL && armR) {
+              const binFx = createSmartBinSimFx({
+                armL: armLObj,
+                armR: armRObj,
+                bezel: findAll('1.3" OLED & proximity ToF')[0],
+                baseBox,
+              });
+              attachSimFx(binFx);
               const smooth = (t: number) => (t <= 0 ? 0 : t >= 1 ? 1 : (1 - Math.cos(t * Math.PI)) / 2);
               const maxLidAngle = 1.08;
               const armStroke = 0.211;
               applyKinematics = (sec: number) => {
-                const p = (sec % 6.4) / 6.4;
-                const lidOpen = p < 0.16 ? smooth(p / 0.16) : p < 0.72 ? 1 : p < 0.90 ? 1 - smooth((p - 0.72) / 0.18) : 0;
-                const sealClose = p < 0.18 ? 0 : p < 0.38 ? smooth((p - 0.18) / 0.20) : p < 0.50 ? 1 : p < 0.70 ? 1 - smooth((p - 0.50) / 0.20) : 0;
+                const p = (sec % 7.2) / 7.2;
+                const lidOpen = p < 0.08 ? 0 : p < 0.22 ? smooth((p - 0.08) / 0.14) : p < 0.80 ? 1 : p < 0.94 ? 1 - smooth((p - 0.80) / 0.14) : 0;
+                const sealClose = p < 0.22 ? 0 : p < 0.38 ? smooth((p - 0.22) / 0.16) : p < 0.54 ? 1 : p < 0.70 ? 1 - smooth((p - 0.54) / 0.16) : 0;
                 for (const s of lidSpins) applySpin(s, lidOpen * maxLidAngle);
                 armL.object.position.copy(armL.basePos).addScaledVector(armL.rightLocal, sealClose * armStroke * armL.invScale);
                 armR.object.position.copy(armR.basePos).addScaledVector(armR.rightLocal, -sealClose * armStroke * armR.invScale);
+                binFx.update(sec, { sealClose, cycleP: p });
               };
               resetKinematics = () => {
                 for (const s of lidSpins) {
@@ -1002,6 +1158,43 @@ export default function DesignModel({ src, label, filename, title, fullscreen, o
                 }
                 armL.object.position.copy(armL.basePos);
                 armR.object.position.copy(armR.basePos);
+              };
+            }
+          } else if (
+            labeledObjects.has("Weatherproof control enclosure") &&
+            labeledObjects.has("Hinged enclosure door")
+          ) {
+            const boxObj = labeledObjects.get("Weatherproof control enclosure")![0];
+            const doorObj = labeledObjects.get("Hinged enclosure door")![0];
+            const boxBounds = new THREE.Box3().setFromObject(boxObj);
+            const boxCenter = boxBounds.getCenter(new THREE.Vector3());
+            // Vertical hinge pin sits at the -X, -Z front corner of the enclosure body.
+            const doorPivot = new THREE.Vector3(boxBounds.min.x + 0.009, boxCenter.y, boxBounds.min.z + 0.0425);
+            const doorSpin = makeSpin(doorObj, doorPivot, new THREE.Vector3(0, 1, 0));
+            if (doorSpin) {
+              const geoFx = createGeoSafeSimFx({
+                tiltmeter: findAll("Subsurface borehole tiltmeter")[0],
+                piezometer: findAll("OMEGA PX409 borehole piezometer")[0],
+                rpi: findAll("Raspberry Pi 4 telemetry MCU")[0],
+                solar: findAll("Dual 220W solar array")[0],
+                controller: findAll("MPPT solar charge controller")[0],
+                enclosure: boxObj,
+                baseBox,
+                groundY,
+              });
+              attachSimFx(geoFx);
+              const smooth = (t: number) => (t <= 0 ? 0 : t >= 1 ? 1 : (1 - Math.cos(t * Math.PI)) / 2);
+              const closeAngle = -1.944;
+              applyKinematics = (sec: number) => {
+                const p = (sec % 6.8) / 6.8;
+                // Keep enclosure open during telemetry burst so Pi 4 & charge controller stay visible, then cycle door
+                const closed = p < 0.64 ? 0 : p < 0.76 ? smooth((p - 0.64) / 0.12) : p < 0.86 ? 1 : p < 0.98 ? 1 - smooth((p - 0.86) / 0.12) : 0;
+                applySpin(doorSpin, closed * closeAngle);
+                geoFx.update(sec, { cycleP: p });
+              };
+              resetKinematics = () => {
+                doorSpin.object.position.copy(doorSpin.basePos);
+                doorSpin.object.quaternion.copy(doorSpin.baseQuat);
               };
             }
           }
@@ -1080,7 +1273,7 @@ export default function DesignModel({ src, label, filename, title, fullscreen, o
     {!status && <>
       <div className="design-model-controls">
         {canExplode && <button onClick={() => toggleAssembly.current?.()} aria-pressed={exploded}>{exploded ? "Assemble" : "Explode"}</button>}
-        {canSimulate && <button type="button" onClick={() => toggleSimulate.current?.()} aria-pressed={simulating} className={simulating ? "is-active" : undefined}>{simulating ? "Stop" : "Run"}</button>}
+        {canSimulate && <button type="button" onClick={handleRunClick} aria-pressed={simulating} className={simulating ? "is-active" : undefined}>{simulating ? "Stop" : "Run"}</button>}
         {fullscreen && <button type="button" onClick={() => toggleWireframe.current?.()} aria-pressed={wireframe} className={wireframe ? "is-active" : undefined}>Wire</button>}
         <button onClick={() => resetView.current?.()}>Reset view ↺</button>
         <button type="button" className="design-model-download" onClick={downloadModel} disabled={downloading} title="Download GLB" aria-label="Download 3D model as GLB">

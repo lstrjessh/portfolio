@@ -12,7 +12,7 @@ export default function ContactSection() {
   const timerRef = useRef<number | null>(null);
 
   useEffect(() => () => {
-    if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    if (timerRef.current !== null) window.clearT  imeout(timerRef.current);
   }, []);
 
   const copyEmail = async () => {

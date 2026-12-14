@@ -103,6 +103,7 @@ export async function buildGlbFromManifest({
   outFile,
   modelName,
   yawDeg = 0,
+  groundOffsetMm = 0,
   cotsColorQuantStep = 40,
   exclude = [],
   components: componentSpecs,
@@ -255,6 +256,7 @@ export async function buildGlbFromManifest({
   const center = bounds.getCenter(new THREE.Vector3());
   root.position.set(-center.x, -bounds.min.y, -center.z).multiplyScalar(0.001);
   root.scale.setScalar(0.001);
+  if (groundOffsetMm) root.userData.groundY = groundOffsetMm * 0.001;
   root.updateMatrixWorld(true);
 
   const data = await new GLTFExporter().parseAsync(root, { binary: true });

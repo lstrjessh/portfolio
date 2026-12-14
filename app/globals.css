@@ -331,6 +331,19 @@ p{text-wrap:pretty}
 @keyframes smartbin-vac{0%,42%,90%,100%{transform:translateY(-3px);opacity:.12}56%,78%{transform:translateY(3px);opacity:.8}}
 @keyframes smartbin-fan{0%,42%,92%,100%{opacity:.28}54%,82%{opacity:.95}}
 @media(prefers-reduced-motion:reduce){.smartbin-animation .smartbin-motion{animation:none}.smartbin-animation .smartbin-seal,.smartbin-animation .smartbin-seal-dot{opacity:.65}.smartbin-animation .smartbin-liner{opacity:.7}.smartbin-animation .smartbin-vac,.smartbin-animation .smartbin-fan{opacity:.6}}
+.geosafe-animation{--geosafe-play-state:paused}
+.geosafe-animation .geosafe-motion{animation:5.4s ease-in-out infinite;animation-play-state:var(--geosafe-play-state)}
+.geosafe-tx{animation-name:geosafe-tx;opacity:.15}
+.geosafe-wave-1{animation-name:geosafe-wave;transform-origin:142px 144px;opacity:0}
+.geosafe-wave-2{animation-name:geosafe-wave;animation-delay:.35s;transform-origin:64px 127px;opacity:0}
+.geosafe-tilt{animation-name:geosafe-trace;stroke-dashoffset:1}
+.geosafe-quake{animation-name:geosafe-trace;animation-delay:.2s;stroke-dashoffset:1}
+.geosafe-peak{animation-name:geosafe-peak;opacity:0}
+@keyframes geosafe-tx{0%,28%,86%,100%{opacity:.14}44%,68%{opacity:.85}}
+@keyframes geosafe-wave{0%,10%{transform:scale(.45);opacity:0}26%{opacity:.65}54%,100%{transform:scale(1.45);opacity:0}}
+@keyframes geosafe-trace{0%,14%{stroke-dashoffset:1;opacity:.2}24%{opacity:.95}64%,86%{stroke-dashoffset:0;opacity:.95}96%,100%{stroke-dashoffset:0;opacity:0}}
+@keyframes geosafe-peak{0%,56%,92%,100%{opacity:0}68%,84%{opacity:.95}}
+@media(prefers-reduced-motion:reduce){.geosafe-animation .geosafe-motion{animation:none}.geosafe-animation .geosafe-tilt,.geosafe-animation .geosafe-quake{stroke-dashoffset:0;opacity:.8}.geosafe-animation .geosafe-tx,.geosafe-animation .geosafe-peak{opacity:.7}}
 .designs-page a:focus-visible{outline:2px solid var(--accent);outline-offset:5px}
 .designs-page footer{border-top:1px solid var(--line);padding:22px 6%;flex-shrink:0}
 
